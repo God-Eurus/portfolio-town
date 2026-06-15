@@ -1,0 +1,5 @@
+# Static site — there is no build step. Publish the folder as-is.
+# Works the same on Cloudflare Pages / Vercel (set build command empty, output ".").
+[build]
+  publish = "."
+  command = ""

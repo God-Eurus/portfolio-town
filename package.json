@@ -1,0 +1,10 @@
+{
+  "name": "gaurangs-town",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A drivable 3D portfolio — every shop is a real project Gaurang built. Three.js, no build step.",
+  "scripts": {
+    "dev": "node serve.js",
+    "start": "node serve.js"
+  }
+}

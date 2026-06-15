@@ -1,0 +1,12 @@
+# Cache + MIME rules (Netlify and Cloudflare Pages both read this file).
+# Models/textures and the vendored engine rarely change → cache them hard.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/vendor/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Correct content types (browsers need text/javascript for ES modules).
+/*.glb
+  Content-Type: model/gltf-binary
+/*.js
+  Content-Type: text/javascript
