@@ -1,361 +1,218 @@
-// DOM interface layer: intro, HUD, minimap, touch controls, info cards, confetti.
+// DOM interface: title screen, driving HUD, project list, touch controls, cards.
 import { STR } from "./strings.js";
-import { WORLD, PALETTE } from "./config.js";
+import { ui as fx } from "./fx.js";
+import { LANES, LAKE, TARN, AREAS, SIGHTS, LOOP, loopAt, laneD } from "./land.js";
 
-function el(tag, cls, parent, html) {
+function el(tag, cls, parent, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
-  if (html !== undefined) e.innerHTML = html;
+  if (text !== undefined) e.textContent = text;
   if (parent) parent.appendChild(e);
   return e;
 }
+const ICON = {
+  sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/>',
+  moon: '<path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.4 6.4 0 0 0 9.7 9.7z"/>',
+  snow: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.8 4.4 12 6.6l2.2-2.2M9.8 19.6l2.2-2.2 2.2 2.2"/>',
+  cloud: '<path d="M7 18.5a4 4 0 0 1-.3-8 5.6 5.6 0 0 1 10.8 1.2 3.4 3.4 0 0 1-.4 6.8z"/>',
+  rain: '<path d="M7 14.5a4 4 0 0 1-.3-8 5.6 5.6 0 0 1 10.8 1.2 3.4 3.4 0 0 1-.4 6.8zM8.5 18l-1 2.6M12.6 18l-1 2.6M16.7 18l-1 2.6"/>',
+  sound: '<path d="M4 9.5v5h3.4L12 18.6V5.4L7.4 9.5zM15.4 9a4.3 4.3 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>',
+  mute: '<path d="M4 9.5v5h3.4L12 18.6V5.4L7.4 9.5zM16 9.7l4.6 4.6M20.6 9.7 16 14.3"/>',
+  camera: '<rect x="3" y="7" width="12.5" height="10.5" rx="2.6"/><path d="m15.5 11 5-2.8v8.2l-5-2.8z"/>',
+  help: '<path d="M9 9.2a3.1 3.1 0 1 1 4.6 2.7c-1 .6-1.6 1.2-1.6 2.5"/><path d="M12 18.1v.1"/>',
+  ember: '<path d="M12 3c1 3.6 5 5.4 5 10a5 5 0 0 1-10 0c0-2 1-3.200 2-4.200.3 1.700 1 2.200 1.600 2.200C11 8.500 10.500 6 12 3z"/>',
+  frost: '<path d="M12 3 9 10l3 11 3-11zM5.500 9 4 14l5 6M18.500 9 20 14l-5 6"/>',
+  gale: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7a2.300 2.300 0 1 1-2.300 2.300"/>',
+  way: '<path d="M4 20c4 0 3-6 7-6s3-6 7-6"/><path d="m18 3 1 2.400L21.500 6 19 7l-1 2.500L17 7l-2.500-1L17 5.400z"/>',
+  back: '<path d="M19 12H5.5M11 6l-6 6 6 6"/>',
+  out: '<path d="M8 16 16.5 7.5M9.5 7.5h7v7"/>',
+  close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
+};
+const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
 
 export class UI {
   constructor() {
-    this.isTouch =
-      matchMedia("(pointer: coarse)").matches ||
-      navigator.maxTouchPoints > 0 ||
-      new URLSearchParams(location.search).has("touch");
+    this.isTouch = matchMedia("(pointer: coarse)").matches || new URLSearchParams(location.search).has("touch");
     this.reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    this.touch = { steer: 0, throttle: 0, brake: 0, honk: false, interact: false, turbo: false };
+    this.touch = { steer: 0, throttle: 0, brake: 0, spark: false, interact: false, mount: false, turbo: false, rise: false, sink: false };
     this.root = document.getElementById("ui");
-    this._buildIntro();
-    this._buildHUD();
-    if (this.isTouch) this._buildTouch();
-    this._buildModals();
-    this.confettiLayer = el("div", "confetti-layer", document.body);
+    document.body.classList.toggle("touch", this.isTouch);
+    this._intro(); this._hud(); this._room(); this._modals();
+    if (this.isTouch) this._touch();
+  }
+  _btn(cls, parent, name, label) { const b = el("button", cls, parent); b.innerHTML = icon(name); b.title = label; b.setAttribute("aria-label", label); return b; }
+
+  // ---------- title screen ----------
+  _intro() {
+    this.intro = el("section", "intro", document.body);
+    const box = el("div", "intro-box", this.intro);
+    el("h1", "wordmark", box, STR.name);
+    el("p", "intro-sub", box, STR.subtitle);
+    const row = el("div", "intro-row", box);
+    this.startBtn = el("button", "btn big", row, STR.startBtn);
+    this.introList = el("button", "btn big quiet", row, STR.listBtn);
+  }
+  hideIntro() { this.intro.classList.add("gone"); setTimeout(() => this.intro.remove(), 900); }
+
+  // ---------- driving HUD ----------
+  _hud() {
+    this.hud = el("div", "hud off", this.root);
+    const tl = el("div", "hud-tl", this.hud);
+    el("span", "hud-name", tl, STR.name);
+    this.dots = el("span", "dots", tl);
+    const btns = el("div", "hud-btns", this.hud);
+    this.weatherBtn = this._btn("round", btns, "sun", STR.a11y.weather);
+    this.muteBtn = this._btn("round", btns, "sound", STR.a11y.sound);
+    this.camBtn = this._btn("round", btns, "camera", STR.a11y.camera);
+    this.helpBtn = this._btn("round", btns, "help", STR.a11y.help);
+    this.mapBtn = el("button", "map", this.hud); this.mapBtn.setAttribute("aria-label", STR.a11y.minimap); this.mapBtn.title = STR.list.title;
+    this.minimap = el("canvas", "", this.mapBtn);
+    this.bar = el("div", "spells off", this.root); this.spellBtns = {};
+    Object.entries(STR.spells).forEach(([id, [name, what]], i) => { const b = this._btn("spell", this.bar, id, `${name}: ${what}`); if (!this.isTouch) el("i", "", b, String(i + 1)); b.addEventListener("click", () => this.onSpell?.(id)); this.spellBtns[id] = b; });
+    this.toast = el("div", "toast off", this.root);
+    this.prompt = el("button", "prompt off", this.root);
+    this.bubble = el("div", "bubble off", document.body);
+  }
+  setSpell(id) { fx.press(this.spellBtns[id]); for (const k in this.spellBtns) this.spellBtns[k].classList.toggle("on", k === id); }
+  setFoot(on) { document.body.classList.toggle("on-foot", on); if (this.mountBtn) { this.mountBtn.textContent = on ? STR.touchUI.mountOn : STR.touchUI.mount; this.riseBtn.textContent = on ? STR.touchUI.jump : STR.touchUI.rise; } }
+  showHUD(on = true) { this.hud.classList.toggle("off", !on); this.bar.classList.toggle("off", !on); this.touchUI?.classList.toggle("off", !on); if (on) { fx.hud([...this.hud.children]); fx.bar(this.bar); } }
+  setProgress(shops) {
+    this.dots.replaceChildren(...shops.map((s) => { const d = el("i", s.visited ? "on" : ""); d.style.setProperty("--c", s.biz.accent); return d; }));
+    const now = shops.filter((s) => s.visited).length; if (this._n !== undefined && now > this._n) shops.forEach((s, i) => { if (s.visited) fx.pop(this.dots.children[i]); }); this._n = now;
+    this.dots.title = `${shops.filter((s) => s.visited).length} of ${shops.length} visited`;
+  }
+  say(text, ms = 4200) { if (this.toast.textContent !== text || this.toast.classList.contains("off")) fx.toast(this.toast); this.toast.textContent = text; this.toast.classList.remove("off"); clearTimeout(this._t); this._t = setTimeout(() => this.toast.classList.add("off"), ms); }
+  setMuteIcon(m) { this.muteBtn.innerHTML = icon(m ? "mute" : "sound"); }
+  setWeatherIcon(n) { this.weatherBtn.innerHTML = icon(n); }
+  setPrompt(text) {
+    if (text === this._p) return; // only touch the DOM when it changes
+    this._p = text;
+    this.prompt.classList.toggle("off", !text); this.visitBtn?.classList.toggle("ready", !!text);
+    if (!text) return;
+    this.prompt.replaceChildren(); if (!this.isTouch) el("kbd", "", this.prompt, "E"); el("span", "", this.prompt, text); fx.prompt(this.prompt);
+  }
+  setBubble(text, x, y) {
+    this.bubble.classList.toggle("off", !text); if (!text) return;
+    if (this.bubble.textContent !== text) this.bubble.textContent = text;
+    this.bubble.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`;
   }
 
-  // ---------- intro ----------
-  _buildIntro() {
-    this.intro = el("div", "intro", document.body);
-    const top = el("div", "intro-top", this.intro);
-    el("h1", "intro-title", top, STR.title);
-    el("p", "intro-sub", top, STR.subtitle);
-    const bottom = el("div", "intro-bottom", this.intro);
-    this.startBtn = el("button", "btn btn-start", bottom, STR.startBtn + " 🚗");
-    el("p", "intro-hint", bottom, this.isTouch ? STR.controls.touch : `${STR.controls.drive}: ${STR.controls.driveKeys} · ${STR.controls.interact}: ${STR.controls.interactKeys} · ${STR.controls.honk}: ${STR.controls.honkKeys}`);
-    this.bubble = el("div", "bubble hidden", document.body);
+  // ---------- map: a parchment drawn once, scrolled under the car ----------
+  initMinimap(shops) {
+    const px = this.isTouch ? 100 : 156, c = this.minimap, K = 2, S = 1.35, OX = -340, OZ = -400 /* map corner, in world units */, off = document.createElement("canvas"), o = off.getContext("2d"), T = (x, z) => [(x - OX) * S, (z - OZ) * S];
+    c.width = c.height = px * K; c.style.width = c.style.height = px + "px"; off.width = 810 * S; off.height = 600 * S;
+    o.fillStyle = "#3b3d46"; o.fillRect(0, 0, off.width, off.height); o.lineJoin = o.lineCap = "round";
+    const line = (pts, w, col, close) => { o.beginPath(); pts.forEach((p) => o.lineTo(...T(...p))); if (close) o.closePath(); o.strokeStyle = col; o.lineWidth = w * S; o.stroke(); };
+    o.fillStyle = "#22303c"; o.strokeStyle = "#7d7a74"; o.lineWidth = 3; o.beginPath(); o.ellipse(...T(LAKE.x, LAKE.z), LAKE.rx * S, LAKE.rz * S, 0, 0, 7); o.fill(); o.stroke(); o.beginPath(); o.ellipse(...T(TARN.x, TARN.z), TARN.rx * S, TARN.rz * S, 0, 0, 7); o.fill(); o.stroke();
+    o.fillStyle = "#59635c"; for (let i = 0; i < 90; i++) { const a = i * 2.4, r = Math.sqrt(i / 90), x = -198 + Math.sin(a) * r * 70, z = -86 + Math.cos(a) * r * 96; if (laneD(x, z) < 9 || Math.hypot(x - AREAS.glade.x, z - AREAS.glade.z) < 20) continue; const [u, v] = T(x, z); o.beginPath(); o.moveTo(u, v - 12); o.lineTo(u + 8, v + 7); o.lineTo(u - 8, v + 7); o.fill(); }
+    const loop = Array.from({ length: 90 }, (_, i) => { const p = loopAt((i / 90) * LOOP); return [p.x, p.z]; });
+    for (const [w, col] of [[14, "#7d7a74"], [11, "#c9ae78"]]) { for (const k in LANES) line(LANES[k], w * 0.75, col); line(loop, w, col, true); }
+    for (const k in AREAS) { const a = AREAS[k]; o.beginPath(); o.arc(...T(a.x, a.z), a.r * S * 0.8, 0, 7); o.fillStyle = "#6b675f"; o.fill(); o.lineWidth = 3; o.strokeStyle = "#7d7a74"; o.stroke(); }
+    for (const k in SIGHTS) { const [u, v] = T(SIGHTS[k].x, SIGHTS[k].z), q = k === "gloam" ? 20 : 10; o.fillStyle = "#c9c2b4"; o.beginPath(); o.moveTo(u, v - q * 1.5); o.lineTo(u + q, v + q * 0.7); o.lineTo(u - q, v + q * 0.7); o.fill(); }
+    o.fillStyle = "#7d7a74"; { const [u, v] = T(0, -302); for (const [x, w, h] of [[-46, 22, 34], [-24, 48, 22], [-8, 16, 52], [20, 26, 30]]) { o.fillRect(u + x, v - h, w, h + 10); o.beginPath(); o.moveTo(u + x - 3, v - h); o.lineTo(u + x + w / 2, v - h - w * 0.9); o.lineTo(u + x + w + 3, v - h); o.fill(); } } // castle
+    { const [u, v] = T(0, 152); o.lineWidth = 4; o.strokeStyle = "#7d7a74"; o.beginPath(); o.moveTo(0, v); o.lineTo(off.width, v); o.stroke(); o.setLineDash([3, 9]); o.lineWidth = 14; o.stroke(); o.setLineDash([]); }
+    o.beginPath(); o.arc(...T(0, 0), 9 * S, 0, 7); o.fillStyle = "#22303c"; o.fill(); o.lineWidth = 3; o.stroke();
+    this._mm = { x: c.getContext("2d"), off, T, shops, n: px * K };
+  }
+  drawMinimap(cx, cz, h) {
+    const { x, off, T, shops, n } = this._mm, [u, v] = T(cx, cz), ox = Math.max(0, Math.min(off.width - n, u - n / 2)), oy = Math.max(0, Math.min(off.height - n, v - n / 2)); x.drawImage(off, ox, oy, n, n, 0, 0, n, n);
+    for (const s of shops) { const [a, b] = T(s.doorX, s.doorZ), e = (q) => Math.max(17, Math.min(n - 17, q)); x.beginPath(); x.arc(e(a - ox), e(b - oy), 10, 0, 7); x.fillStyle = s.visited ? s.biz.accent : "#e9e4d8"; x.fill(); x.lineWidth = 5; x.strokeStyle = s.biz.accent; x.stroke(); } // off-map projects wait at the rim
+    x.save(); x.translate(u - ox, v - oy); x.rotate(h); x.fillStyle = "#f0b765"; x.strokeStyle = "#e9e4d8"; x.lineWidth = 4; x.beginPath(); x.moveTo(0, -15); x.lineTo(11, 12); x.lineTo(0, 6); x.lineTo(-11, 12); x.closePath(); x.stroke(); x.fill(); x.restore();
   }
 
-  onStart(fn) {
-    this.startBtn.addEventListener("click", fn, { once: true });
-  }
-  hideIntro() {
-    this.intro.classList.add("gone");
-    setTimeout(() => this.intro.remove(), 900);
-  }
-  setBubble(text, x, y, show) {
-    if (!show) { this.bubble.classList.add("hidden"); return; }
-    this.bubble.textContent = text;
-    this.bubble.classList.remove("hidden");
-    this.bubble.style.left = x + "px";
-    this.bubble.style.top = y + "px";
-  }
-
-  // ---------- HUD ----------
-  _buildHUD() {
-    this.hud = el("div", "hud hidden", this.root);
-
-    const prog = el("div", "chip progress-chip", this.hud);
-    el("span", "", prog, "🚗");
-    this.progText = el("span", "", prog, "");
-    this.progBar = el("div", "prog-bar", prog);
-    this.progFill = el("div", "prog-fill", this.progBar);
-    this.turboTag = el("div", "chip turbo-tag hidden", this.hud, "⚡ " + STR.hud.turbo);
-
-    const right = el("div", "hud-right", this.hud);
-    this.minimap = el("canvas", "minimap", right);
-    this.minimap.setAttribute("aria-label", STR.a11y.minimap);
-    const btns = el("div", "hud-btns", right);
-    this.weatherBtn = el("button", "round-btn", btns, "☀️");
-    this.weatherBtn.title = "Weather";
-    this.muteBtn = el("button", "round-btn", btns, "🔊");
-    this.camBtn = el("button", "round-btn", btns, "🎥");
-    this.helpBtn = el("button", "round-btn", btns, "❓");
-
-    this.prompt = el("div", "chip prompt hidden", this.root);
-    this._mm = null;
-  }
-
-  setProgress(n, total) {
-    this.progText.textContent = STR.hud.progress.replace("{n}", n).replace("{total}", total);
-    this.progFill.style.width = (n / total) * 100 + "%";
-  }
-  showTurbo() { this.turboTag.classList.remove("hidden"); }
-  showHUD() { this.hud.classList.remove("hidden"); }
-  setMuteIcon(m) { this.muteBtn.textContent = m ? "🔇" : "🔊"; }
-  setWeatherIcon(icon) { this.weatherBtn.textContent = icon; }
-
-  showPrompt(text) {
-    this.prompt.innerHTML = this.isTouch ? text : `<b class="key">${STR.prompt.keyHintDesktop}</b> ${text}`;
-    this.prompt.classList.remove("hidden");
-    if (this.visitBtn) this.visitBtn.classList.add("pulse");
-  }
-  hidePrompt() {
-    this.prompt.classList.add("hidden");
-    if (this.visitBtn) this.visitBtn.classList.remove("pulse");
-  }
-
-  // ---------- minimap ----------
-  initMinimap() {
-    const px = this.isTouch ? 108 : 136;
-    const c = this.minimap;
-    c.width = c.height = px * 2;
-    c.style.width = c.style.height = px + "px";
-    const x = c.getContext("2d");
-    const off = document.createElement("canvas");
-    off.width = off.height = px * 2;
-    const o = off.getContext("2d");
-    const S = (px * 2) / 360; // world units → px
-    const T = (wx) => px + wx * S;
-    o.fillStyle = "#cfe6c2";
-    o.beginPath(); o.arc(px, px, px, 0, 7); o.fill();
-    o.strokeStyle = "#6f7480";
-    o.lineWidth = WORLD.roadHalf * 2 * S;
-    const R = WORLD.ringRadius;
-    o.strokeRect(T(-R), T(-R), 2 * R * S, 2 * R * S);
-    o.beginPath(); o.moveTo(T(0), T(-R)); o.lineTo(T(0), T(R));
-    o.moveTo(T(-R), T(0)); o.lineTo(T(R), T(0)); o.stroke();
-    o.fillStyle = "#e8dfca";
-    o.beginPath(); o.arc(px, px, WORLD.plazaRadius * S, 0, 7); o.fill();
-    this._mm = { x, off, px, S, T };
-  }
-
-  updateMinimap(carX, carZ, heading, shops) {
-    if (!this._mm) return;
-    const { x, off, px, S, T } = this._mm;
-    x.clearRect(0, 0, px * 2, px * 2);
-    x.drawImage(off, 0, 0);
-    for (const s of shops) {
-      x.beginPath();
-      x.arc(T(s.doorX), T(s.doorZ), 7, 0, 7);
-      x.fillStyle = s.visited ? s.biz.accent : "#ffffff";
-      x.fill();
-      x.lineWidth = 3;
-      x.strokeStyle = s.biz.accent;
-      x.stroke();
-    }
-    x.save();
-    x.translate(T(carX), T(carZ));
-    x.rotate(heading);
-    x.fillStyle = "#ff5a4e";
-    x.beginPath();
-    x.moveTo(0, -9); x.lineTo(6, 7); x.lineTo(-6, 7);
-    x.closePath(); x.fill();
-    x.restore();
-  }
-
-  // ---------- touch controls ----------
-  _buildTouch() {
-    const zone = el("div", "joy-zone", this.root);
-    const base = el("div", "joy-base", zone);
-    const knob = el("div", "joy-knob", base);
+  // ---------- touch ----------
+  _touch() {
+    const t = (this.touchUI = el("div", "touch-ui off", this.root)), base = el("div", "joy", t), knob = el("div", "knob", base), R = 44;
     base.setAttribute("aria-label", STR.a11y.joystick);
-    const R = 46;
     let pid = null;
-    const setKnob = (dx, dy) => { knob.style.transform = `translate(${dx}px, ${dy}px)`; };
-    base.addEventListener("pointerdown", (e) => {
-      pid = e.pointerId;
-      base.setPointerCapture(pid);
-      e.preventDefault();
-    });
-    base.addEventListener("pointermove", (e) => {
+    const move = (e) => {
       if (e.pointerId !== pid) return;
-      const r = base.getBoundingClientRect();
-      let dx = e.clientX - (r.left + r.width / 2);
-      let dy = e.clientY - (r.top + r.height / 2);
-      const d = Math.hypot(dx, dy);
-      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
-      setKnob(dx, dy);
-      this.touch.steer = dx / R;
-      const fwd = -dy / R;
-      this.touch.throttle = Math.max(0, fwd);
-      this.touch.brake = Math.max(0, -fwd);
-    });
-    const reset = (e) => {
-      if (e.pointerId !== pid) return;
-      pid = null;
-      setKnob(0, 0);
-      this.touch.steer = this.touch.throttle = this.touch.brake = 0;
+      const r = base.getBoundingClientRect(); let dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2; const d = Math.hypot(dx, dy);
+      if (d > R) { dx *= R / d; dy *= R / d; }
+      knob.style.transform = `translate(${dx}px,${dy}px)`;
+      const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
+      this.touch.steer = dead(dx / R); this.touch.throttle = Math.max(0, dead(-dy / R)); this.touch.brake = Math.max(0, dead(dy / R));
     };
-    base.addEventListener("pointerup", reset);
-    base.addEventListener("pointercancel", reset);
-
-    const cluster = el("div", "touch-btns", this.root);
-    this.visitBtn = el("button", "fat-btn visit-btn", cluster, STR.touchUI.visit);
-    const honkBtn = el("button", "fat-btn", cluster, STR.touchUI.honk);
-    this.turboBtn = el("button", "fat-btn turbo-btn hidden", cluster, STR.touchUI.turbo);
-    const hold = (btn, key) => {
-      btn.addEventListener("pointerdown", (e) => { this.touch[key] = true; btn.setPointerCapture(e.pointerId); e.preventDefault(); });
-      const off = () => { this.touch[key] = false; };
-      btn.addEventListener("pointerup", off);
-      btn.addEventListener("pointercancel", off);
+    base.addEventListener("pointerdown", (e) => { pid = e.pointerId; base.setPointerCapture(pid); move(e); e.preventDefault(); });
+    base.addEventListener("pointermove", move);
+    const end = (e) => { if (e.pointerId !== pid) return; pid = null; knob.style.transform = ""; this.touch.steer = this.touch.throttle = this.touch.brake = 0; };
+    base.addEventListener("pointerup", end); base.addEventListener("pointercancel", end);
+    const col = el("div", "pads", t), hold = (key, cls) => {
+      const b = el("button", "pad " + cls, col, STR.touchUI[key === "interact" ? "visit" : key]);
+      b.addEventListener("pointerdown", (e) => { this.touch[key] = true; b.setPointerCapture(e.pointerId); e.preventDefault(); });
+      for (const n of ["pointerup", "pointercancel"]) b.addEventListener(n, () => { this.touch[key] = false; });
+      return b;
     };
-    hold(honkBtn, "honk");
-    hold(this.visitBtn, "interact");
-    hold(this.turboBtn, "turbo");
+    this.turboBtn = hold("turbo", "hidden"); this.riseBtn = hold("rise", ""); hold("spark", ""); hold("sink", "sink"); this.mountBtn = hold("mount", ""); this.visitBtn = hold("interact", "main");
   }
-  showTurboBtn() { this.turboBtn?.classList.remove("hidden"); }
+  unlockTurbo() { this.turboBtn?.classList.remove("hidden"); }
 
-  // ---------- modals ----------
-  _buildModals() {
-    // business / about card
-    this.cardWrap = el("div", "modal hidden", document.body);
-    const card = el("div", "card", this.cardWrap);
-    this.cardBanner = el("img", "card-banner hidden", card);
-    this.cardBanner.alt = "";
-    this.cardBanner.loading = "lazy";
-    this.cardBanner.onerror = () => this.cardBanner.classList.add("hidden");
-    const head = el("div", "card-head", card);
-    this.cardIcon = el("div", "card-icon", head, "🏪");
-    const ht = el("div", "", head);
-    this.cardName = el("h2", "card-name", ht, "");
-    this.cardTag = el("p", "card-tag", ht, "");
-    this.cardBadge = el("span", "visited-badge hidden", head, STR.card.visitedBadge);
-    this.cardBlurb = el("p", "card-blurb", card, "");
-    this.cardTechWrap = el("div", "card-tech", card);
-    this.cardLinks = el("div", "card-links", card);
-    this.cardClose = el("button", "btn btn-ghost", card, STR.card.close);
+  // ---------- inside a building ----------
+  _room() {
+    const r = (this.room = el("div", "room off", document.body));
+    this.srBack = el("button", "pill", r); this.srBack.innerHTML = icon("back") + `<span>${STR.showroom.back}</span>`;
+    this.srHint = el("div", "room-hint", r, this.isTouch ? STR.showroom.hintTouch : STR.showroom.hint);
+    const c = (this.srCard = el("article", "room-card off", r));
+    this.srName = el("h2", "", c); this.srTag = el("p", "tag", c); this.srText = el("p", "blurb", c); this.srTech = el("div", "chips", c);
+    this.srVisit = el("a", "btn", c);
+  }
+  showRoom(b) {
+    this.srName.textContent = b.name; this.srTag.textContent = b.tagline; this.srText.textContent = b.blurb;
+    this.srTech.replaceChildren(...(b.tech || []).map((t) => el("span", "", null, t)));
+    this._link(this.srVisit, b); this.room.style.setProperty("--accent", b.accent);
+    this.srCard.classList.add("off"); this.srHint.classList.remove("off"); clearTimeout(this._h); this._h = setTimeout(() => this.srHint.classList.add("off"), 6000); this.room.classList.remove("off"); this.hud.classList.add("off");
+    document.body.classList.add("indoors");
+  }
+  _link(a, b) {
+    const mail = b.url?.startsWith("mailto:"); a.classList.toggle("hidden", !b.url); if (!b.url) return;
+    a.href = b.url; a.innerHTML = `<span>${mail ? STR.card.contact : STR.card.visit}</span>${icon("out")}`; if (!mail) { a.target = "_blank"; a.rel = "noopener"; } else a.removeAttribute("target");
+  }
+  revealRoom(on) { if (on && this.srCard.classList.contains("off")) fx.card(this.srCard); this.srCard.classList.toggle("off", !on); if (on) this.srHint.classList.add("off"); }
+  hideRoom() { this.room.classList.add("off"); this.hud.classList.remove("off"); document.body.classList.remove("indoors"); }
 
-    // help
-    this.helpWrap = el("div", "modal hidden", document.body);
-    const help = el("div", "card", this.helpWrap);
-    el("h2", "card-name", help, STR.controls.title);
-    const rows = [
-      [STR.controls.drive, STR.controls.driveKeys],
-      [STR.controls.brake, STR.controls.brakeKeys],
-      [STR.controls.handbrake, STR.controls.handbrakeKeys],
-      [STR.controls.interact, STR.controls.interactKeys],
-      [STR.controls.honk, STR.controls.honkKeys],
-      [STR.controls.camera, STR.controls.cameraKeys],
-      [STR.controls.mute, STR.controls.muteKeys],
-      [STR.controls.turbo, STR.controls.turboKeys],
-    ];
-    const table = el("div", "help-rows", help);
-    for (const [a, b] of rows) {
-      const r = el("div", "help-row", table);
-      el("span", "", r, a);
-      el("b", "", r, b);
+  // ---------- dialogs ----------
+  _dialog(cls) {
+    const w = el("div", "modal hidden", document.body), c = el("div", "sheet " + cls, w); c.setAttribute("role", "dialog"); c.setAttribute("aria-modal", "true");
+    const x = this._btn("round x", c, "close", "Close"); x.addEventListener("click", () => this.close()); w.addEventListener("click", (e) => { if (e.target === w) this.close(); });
+    c._wrap = w; return c;
+  }
+  _modals() {
+    this.about = this._dialog("about"); this.list = this._dialog("list");
+    this.help = this._dialog("help"); el("h2", "", this.help, STR.controls.title);
+    for (const [a, b] of STR.controls.rows) { const r = el("div", "row", this.help); el("span", "", r, a); el("b", "", r, b); }
+    el("p", "tag", this.help, STR.controls.foot);
+    this.done = this._dialog("done"); el("h2", "", this.done, STR.complete.title); el("p", "blurb", this.done, STR.complete.body);
+    this.doneContact = el("a", "btn", this.done, STR.complete.contact); const k = el("button", "btn quiet", this.done, STR.complete.keep); k.addEventListener("click", () => this.close());
+  }
+  open(which) { this.close(true); this._open = this[which]; this._back = document.activeElement; this._open._wrap.classList.remove("hidden"); fx.sheet(this._open); this._open.querySelector("button,a")?.focus({ preventScroll: true }); }
+  close(silent) { if (!this._open) return false; this._open._wrap.classList.add("hidden"); this._open = null; this._back?.blur?.(); if (!silent) this.onClose?.(); return true; }
+  get modal() { return !!this._open; }
+  showAbout(a) {
+    const c = this.about; [...c.children].slice(1).forEach((n) => n.remove());
+    el("h2", "", c, a.name); el("p", "tag", c, a.title); el("p", "blurb", c, a.bio); const r = el("div", "links", c);
+    for (const l of a.links) { const x = el("a", "btn", r, l.label); x.href = l.url; if (!l.url.startsWith("mailto:")) { x.target = "_blank"; x.rel = "noopener"; } }
+    this.open("about");
+  }
+  showList(shops, go, visit) {
+    const c = this.list; [...c.children].slice(1).forEach((n) => n.remove()); el("h2", "", c, STR.list.title);
+    for (const s of shops) {
+      const r = el("div", "proj", c); r.style.setProperty("--accent", s.biz.accent);
+      const t = el("div", "proj-t", r); el("b", "", t, s.biz.name); el("span", "", t, s.biz.tagline);
+      const go_ = el("button", "btn small quiet", r, STR.list.drive); go_.addEventListener("click", () => { this.close(); go(s); });
+      const a = el("a", "btn small", r); this._link(a, s.biz);
     }
-    el("p", "card-tag", help, STR.controls.gamepad);
-    el("p", "card-tag", help, STR.controls.touch);
-    this.helpClose = el("button", "btn", help, STR.controls.closeBtn);
-
-    // completion
-    this.doneWrap = el("div", "modal hidden", document.body);
-    const done = el("div", "card done-card", this.doneWrap);
-    el("h2", "card-name", done, STR.complete.title);
-    el("p", "card-blurb", done, STR.complete.body);
-    this.doneContact = el("a", "btn", done, STR.complete.contact);
-    this.doneClose = el("button", "btn btn-ghost", done, STR.complete.keep);
-
-    // showroom ("enter the building") — a transparent overlay over the 3D interior
-    this.showroomEl = el("div", "showroom hidden", document.body);
-    this.srBack = el("button", "sr-back", this.showroomEl, "← " + STR.showroom.back);
-    this.srSpeech = el("div", "sr-speech", this.showroomEl);
-    el("div", "sr-speech-name", this.srSpeech, STR.greeterName);
-    this.srSpeechText = el("p", "sr-speech-text", this.srSpeech, "");
-    const bar = el("div", "sr-bar", this.showroomEl);
-    this.srIcon = el("div", "sr-icon", bar, "");
-    const srInfo = el("div", "sr-info", bar);
-    this.srName = el("h2", "sr-name", srInfo, "");
-    this.srTag = el("p", "sr-tag", srInfo, "");
-    this.srTech = el("div", "sr-tech", bar);
-    this.srVisit = el("a", "btn sr-visit", bar, "");
-    this.srVisit.target = "_blank";
-    this.srVisit.rel = "noopener";
-  }
-
-  showShowroom(data) {
-    document.body.classList.add("in-showroom");
-    this.srIcon.textContent = data.icon;
-    this.srIcon.style.background = data.accent + "26";
-    this.srIcon.style.borderColor = data.accent;
-    this.srName.textContent = data.name;
-    this.srTag.textContent = data.tagline;
-    this.srSpeechText.textContent = data.blurb;
-    this.srTech.innerHTML = "";
-    for (const t of data.tech || []) el("span", "tech-chip", this.srTech, t);
-    if (data.url) {
-      this.srVisit.href = data.url;
-      this.srVisit.textContent = STR.card.visit + " ↗";
-      this.srVisit.style.background = data.accent;
-      this.srVisit.classList.remove("hidden");
-    } else {
-      this.srVisit.classList.add("hidden");
+    el("h2", "more", c, STR.list.places);
+    for (const [k, name, what] of STR.places) {
+      const r = el("div", "proj", c); r.style.setProperty("--accent", "#ffc65c"); const t = el("div", "proj-t", r); el("b", "", t, name); el("span", "", t, what);
+      el("button", "btn small quiet", r, STR.list.drive).addEventListener("click", () => { this.close(); visit(k); });
     }
-    this.showroomEl.classList.remove("hidden");
-    this.srSpeech.classList.remove("show");
-    void this.srSpeech.offsetWidth; // restart the slide-in animation
-    this.srSpeech.classList.add("show");
+    this.open("list");
   }
-  hideShowroom() {
-    document.body.classList.remove("in-showroom");
-    this.showroomEl.classList.add("hidden");
-  }
-  get showroomOpen() { return !this.showroomEl.classList.contains("hidden"); }
-
-  showCard(data) {
-    if (data.image) {
-      this.cardBanner.src = data.image;
-      this.cardBanner.style.background = data.accent + "22";
-      this.cardBanner.classList.remove("hidden");
-    } else {
-      this.cardBanner.classList.add("hidden");
-      this.cardBanner.removeAttribute("src");
-    }
-    this.cardIcon.textContent = data.icon;
-    this.cardIcon.style.background = data.accent + "22";
-    this.cardIcon.style.borderColor = data.accent;
-    this.cardName.textContent = data.name;
-    this.cardTag.textContent = data.tagline;
-    this.cardBlurb.textContent = data.blurb;
-    this.cardBadge.classList.toggle("hidden", !data.visited);
-    this.cardTechWrap.innerHTML = "";
-    if (data.tech?.length) {
-      el("span", "tech-label", this.cardTechWrap, STR.card.techLabel + ":");
-      for (const t of data.tech) el("span", "tech-chip", this.cardTechWrap, t);
-    }
-    this.cardLinks.innerHTML = "";
-    if (data.links?.length) {
-      for (const l of data.links) {
-        const a = el("a", "btn", this.cardLinks, l.label + " ↗");
-        a.href = l.url;
-        a.target = "_blank";
-        a.rel = "noopener";
-      }
-    } else {
-      el("p", "card-tag", this.cardLinks, STR.card.comingSoon);
-    }
-    this.cardWrap.classList.remove("hidden");
-  }
-  hideCard() { this.cardWrap.classList.add("hidden"); }
-  get cardOpen() { return !this.cardWrap.classList.contains("hidden"); }
-
-  toggleHelp(force) {
-    this.helpWrap.classList.toggle("hidden", force);
-  }
-  get helpOpen() { return !this.helpWrap.classList.contains("hidden"); }
-
-  showComplete(contactUrl) {
-    this.doneContact.href = contactUrl;
-    this.doneWrap.classList.remove("hidden");
-  }
-  hideComplete() { this.doneWrap.classList.add("hidden"); }
-  get completeOpen() { return !this.doneWrap.classList.contains("hidden"); }
-
-  confetti(n, accents) {
+  showComplete(url) { this.doneContact.href = url; this.open("done"); }
+  confetti(n) {
     if (this.reducedMotion) return;
-    const colors = accents || [PALETTE.car, "#7cc7c0", "#f6b56e", "#9aa8f5", "#8fd49b", "#f3df8f"];
-    for (let i = 0; i < n; i++) {
-      const s = el("span", "confetti", this.confettiLayer);
-      s.style.left = Math.random() * 100 + "vw";
-      s.style.background = colors[i % colors.length];
-      s.style.animationDuration = 1.6 + Math.random() * 1.8 + "s";
-      s.style.animationDelay = Math.random() * 0.5 + "s";
-      s.style.transform = `rotate(${Math.random() * 360}deg)`;
-      s.addEventListener("animationend", () => s.remove());
-    }
+    const layer = el("div", "confetti-layer", document.body), C = ["#d9a94a", "#8fe3ff", "#c79bff", "#ffe7a8", "#b0405a"];
+    for (let i = 0; i < n; i++) { const s = el("i", "", layer); s.style.cssText = `left:${Math.random() * 100}vw;background:${C[i % 5]};animation-duration:${1.8 + Math.random() * 1.8}s;animation-delay:${Math.random() * 0.5}s`; }
+    setTimeout(() => layer.remove(), 4500);
   }
 }

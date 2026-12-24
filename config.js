@@ -18,6 +18,7 @@ export const ABOUT = {
 export const BUSINESSES = [
   {
     id: "thecraftings",
+    sign: ["#2f3b26", "#e9d08f"], // shop sign: background, lettering
     name: "The Craftings",
     icon: "🎨",
     tagline: "Bespoke design, beautifully shown",
@@ -26,11 +27,11 @@ export const BUSINESSES = [
     tech: ["Next.js", "Framer Motion", "GSAP"],
     url: "https://thecraftings.com",
     accent: "#e07a5f",
-    image: "https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?w=900&auto=format&fit=crop",
-    interior: "./assets/interiors/craftings.glb", // walk into a real 3D room
+    image: "./assets/sites/thecraftings.jpg",
   },
   {
     id: "maison3",
+    sign: ["#2a1f33", "#e6c27a"], // shop sign: background, lettering
     name: "Maison No. 3",
     icon: "✨",
     tagline: "Luxury creative marketing",
@@ -39,22 +40,24 @@ export const BUSINESSES = [
     tech: ["Next.js", "GSAP", "Tailwind CSS"],
     url: "https://www.maisonnoiii.com/",
     accent: "#9b8cf0",
-    image: "https://images.unsplash.com/photo-1629904853716-f0bc54eea481?q=80&w=2070&auto=format&fit=crop",
+    image: "./assets/sites/maison3.jpg",
   },
   {
     id: "razlot",
+    sign: ["#173a44", "#f0cf8b"], // shop sign: background, lettering
     name: "Razlot",
-    icon: "🚀",
-    tagline: "Scalable apps on AWS",
+    icon: "🧮",
+    tagline: "Accounting for growing businesses",
     blurb:
-      "Scalable web application architecture deployed on AWS. Focuses on high-performance delivery and seamless user management.",
+      "A website for an accounting firm. Business owners can see what the firm offers and get in touch in a couple of clicks.",
     tech: ["Next.js", "AWS Amplify", "Tailwind CSS"],
     url: "https://razlot.com",
     accent: "#4aa3c0",
-    image: "./assets/interiors/razlot.jpg", // the "image on the screen" approach
+    image: "./assets/sites/razlot.jpg",
   },
   {
     id: "medivoyage",
+    sign: ["#0f4f4c", "#d9f5e6"], // shop sign: background, lettering
     name: "MediVoyage",
     icon: "🏥",
     tagline: "Healthcare without borders",
@@ -63,10 +66,11 @@ export const BUSINESSES = [
     tech: ["React", "WebRTC", "Tailwind"],
     url: "https://mymedivoyage.com",
     accent: "#1fa8a0",
-    image: "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?q=80&w=1200&auto=format&fit=crop",
+    image: "./assets/sites/medivoyage.jpg",
   },
   {
     id: "treasure",
+    sign: ["#4e1622", "#f0cf8b"], // shop sign: background, lettering
     name: "Treasure Residences",
     icon: "🏡",
     tagline: "Luxury living, showcased",
@@ -75,17 +79,54 @@ export const BUSINESSES = [
     tech: ["Next.js", "GSAP", "Radix UI"],
     url: "https://katewacompanies.in",
     accent: "#9e3b4a",
-    image: "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?q=80&w=1200&auto=format&fit=crop",
+    image: "./assets/sites/treasure.jpg",
+  },
+  {
+    id: "zoomedo",
+    sign: ["#16307e", "#f3f6ff"], // shop sign: background, lettering
+    name: "Zoomedo",
+    icon: "🩺",
+    tagline: "Planned surgery, made clear",
+    blurb:
+      "An elective surgery platform. Patients compare hospitals, surgeons and clearly priced packages, with a coordinator beside them at every step.",
+    tech: ["Next.js", "React"],
+    url: "https://www.zoomedo.com/",
+    accent: "#4a78f0",
+  },
+  {
+    id: "curiocity",
+    sign: ["#17131c", "#ffab2e"], // shop sign: background, lettering
+    name: "Curiocty Box",
+    icon: "📚",
+    tagline: "Books and a tidy desk",
+    blurb:
+      "An online shop for books, exam guides and desk stationery, with a bold, playful storefront.",
+    tech: ["Shopify"],
+    url: "https://curioctybox.com/",
+    accent: "#f0549a",
+  },
+  {
+    id: "piko",
+    sign: ["#1c1a22", "#eef0f6"], // shop sign: background, lettering
+    name: "Piko Jewelry",
+    icon: "💎",
+    tagline: "Statement jewellery",
+    blurb:
+      "An online store for a statement jewellery label, with collections, new arrivals and a wishlist.",
+    tech: ["Shopify"],
+    url: "https://pikojewelry.com/",
+    accent: "#b9c6dc",
   },
   {
     id: "hq",
-    name: "Gaurang HQ",
+    sign: ["#1f2a52", "#f0cf8b"], // shop sign: background, lettering
+    name: "Gaurang's Hogwarts",
     icon: "👋",
-    tagline: "The human behind the town",
+    tagline: "The god behind the town",
     blurb:
       "Want a website, a product, or a town of your own? This office is always open — say hi.",
     tech: ["Coffee", "Curiosity"],
-    url: "mailto:medivoyagehealthcare@gmail.com",
+    url: "mailto:maharwal.g@gmail.com",
     accent: "#f4c84a",
   },
 ];
@@ -94,49 +135,30 @@ export const BUSINESSES = [
 export const SEED = 20260613;
 
 export const WORLD = {
-  bound: 168,        // invisible wall (half-size of drivable square)
-  ringRadius: 100,   // ring-road centerline
-  roadHalf: 5,       // half road width
-  plazaRadius: 26,
-  shopTrigger: 9,    // how close the car must be to a shop door
-  npcCount: 12,
-  treeCount: 90,
-  lampCount: 28,
-  cloudCount: 9,
+  // the village itself is one loop road: a rounded rectangle (half-width, half-depth, corner radius)
+  loop: { hx: 88, hz: 70, r: 34 },
+  roadHalf: 4.6,     // half road width
+  walk: 7.4,         // outer edge of the pavement, measured from the road centre
+  front: 11,         // where building fronts stand, measured from the road centre
+  bound: 42,         // open ground kept around the loop
+  shopTrigger: 8,    // how close you must be to a shop door
+  npcCount: 14,
 };
 
-export const CAR = {
-  accel: 13,
-  brakeDecel: 26,
-  drag: 0.6,
-  maxSpeedRoad: 24,
-  maxSpeedGrass: 13,
-  maxReverse: 8,
-  turboBonus: 9,
-  wheelBase: 2.6,
-  maxSteer: 0.62,     // radians at standstill
-  steerSpeedFalloff: 0.55,
-  radius: 1.7,        // collision circle
+export const FLY = {
+  accel: 17, brake: 26, reverse: 9,
+  max: 28, boost: 16, maxReverse: 6, // boost is the reward for visiting every project
+  turn: 1.75,         // rad/s
+  climb: 12,          // up and down speed
+  grip: 3.2,          // how fast sideways drift dies
+  radius: 0.85, ceiling: 85,
+  cx: 40, cz: -130, range: 425, // the sky is a circle this wide
 };
 
 export const PALETTE = {
-  skyTop: "#a6c9e0",
-  skyBottom: "#e9f0ee",
-  fog: "#dde6e4",
-  grass: "#a7bd8d",
-  grassDark: "#99b07e",
-  road: "#565b64",
-  roadLine: "#e9e2cf",
-  plaza: "#e4d8bf",
-  plazaLine: "#d2c4a6",
-  building: ["#f3e9d6", "#d8e8db", "#d4e2ef", "#efdfdb", "#ece4d1", "#ddd9ec"],
-  roof: ["#cf6440", "#2c8f88", "#d39440", "#6f7cc8", "#c45663", "#4691ac"],
-  trunk: "#9c764f",
-  leaf: ["#7eb079", "#6aa775", "#8cba78"],
-  hill: ["#b8cda6", "#acc6bf", "#c3d4b6"],
-  car: "#ff5a4e",
-  carDark: "#d8453c",
-  npcSkin: ["#f5d3b3", "#e8b88a", "#c98e62", "#a96f4c"],
-  npcShirt: ["#7cc7c0", "#f6b56e", "#9aa8f5", "#f29a9a", "#8fd49b", "#f3df8f"],
-  npcPants: ["#5874a8", "#7a8aa0", "#b07a5c", "#6b6f8a"],
+  grass: "#a9b2c6", grassDark: "#949db4", hill: "#a3acc2", hillFar: "#7f86a0", rock: "#5f5d62", snow: "#b9c0d2",
+  road: "#6b6762", cobble: ["#6d6a66"], kerb: "#86827c", walk: "#7a7671", path: "#746f69", lane: "#6f6860",
+  water: "#0f1a28",
+  leaf: ["#4f7a68", "#5a8570", "#456f66", "#6a8a74"], autumn: ["#a8684a", "#b98a5a"],
+  robe: ["#5e3a48", "#36455e", "#3a4f46", "#6b4632", "#4a4258", "#5c5440"],
 };

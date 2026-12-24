@@ -1,42 +1,16 @@
 // Townsfolk: low-poly walkers on sidewalk loops. They dodge the car and react to honks.
 import * as THREE from "three";
 import { PALETTE } from "./config.js";
+import { makeCharacter } from "./characters.js";
 
-function makePerson(rng) {
-  const g = new THREE.Group();
-  const skin = PALETTE.npcSkin[Math.floor(rng() * PALETTE.npcSkin.length)];
-  const shirt = PALETTE.npcShirt[Math.floor(rng() * PALETTE.npcShirt.length)];
-  const pants = PALETTE.npcPants[Math.floor(rng() * PALETTE.npcPants.length)];
-  const mat = (c) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.9 });
-
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.4, 2, 8), mat(shirt));
-  body.position.y = 0.98;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 8, 7), mat(skin));
-  head.position.y = 1.5;
-  g.add(body, head);
-
-  const limbs = { legs: [], arms: [] };
-  const legGeo = new THREE.BoxGeometry(0.16, 0.52, 0.18);
-  legGeo.translate(0, -0.26, 0);
-  const armGeo = new THREE.BoxGeometry(0.12, 0.46, 0.14);
-  armGeo.translate(0, -0.23, 0);
-  for (const sx of [-1, 1]) {
-    const leg = new THREE.Mesh(legGeo, mat(pants));
-    leg.position.set(sx * 0.13, 0.62, 0);
-    g.add(leg);
-    limbs.legs.push(leg);
-    const arm = new THREE.Mesh(armGeo, mat(shirt));
-    arm.position.set(sx * 0.36, 1.26, 0);
-    g.add(arm);
-    limbs.arms.push(arm);
-  }
-  if (rng() < 0.35) {
-    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.24, 7), mat(PALETTE.npcShirt[Math.floor(rng() * 6)]));
-    hat.position.y = 1.72;
-    g.add(hat);
-  }
-  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  return { g, limbs };
+// what each NPC mode looks like when the townsperson is a rigged KayKit character
+const CLIP = { walk: "Walking_A", pause: "Idle", flee: "Running_A", return: "Running_A", react: "Cheer" };
+function setClip(n) {
+  const a = n.char.actions[CLIP[n.mode]];
+  if (!a || a === n.clip) return;
+  a.reset().play();
+  if (n.clip) a.crossFadeFrom(n.clip, 0.25, false);
+  n.clip = a;
 }
 
 function pathLengths(pts) {
@@ -64,16 +38,21 @@ function pointAt(path, d) {
   return [s.a[0], s.a[1], 1, 0];
 }
 
-export function buildNPCs(scene, rng, rawPaths, count) {
-  const paths = rawPaths.map(pathLengths);
+export function buildNPCs(scene, rng, rawPaths, count, chars = {}) {
+  const paths = rawPaths.map((p) => ({ ...pathLengths(p), y: Math.hypot(...p[0]) > 60 || Math.hypot(...p[0]) < 10 ? 0.05 : 0.16 })); // pavement is a step up
   const npcs = [];
   const group = new THREE.Group();
+  const kinds = ["Rogue", "Knight", "Mage"].filter((k) => chars[k]);
 
   for (let i = 0; i < count; i++) {
-    const { g, limbs } = makePerson(rng);
+    if (!kinds.length) break; // models failed to load: a quiet town is still a town
+    // same few rigs, each tinted a soft shirt colour so the crowd doesn't look cloned
+    const tint = new THREE.Color(PALETTE.robe[i % PALETTE.robe.length]);
+    const char = makeCharacter(chars[kinds[i % kinds.length]], { scale: 0.72 + rng() * 0.08, tint, hood: i % 3 !== 0 });
+    const g = char.obj;
     const path = paths[i % paths.length];
     const npc = {
-      g, limbs, path,
+      g, path, char, clip: null,
       d: rng() * path.total,
       dir: rng() < 0.5 ? 1 : -1,
       speed: 1 + rng() * 0.6,
@@ -123,14 +102,7 @@ export function buildNPCs(scene, rng, rawPaths, count) {
         }
       } else if (n.mode === "react") {
         n.timer -= dt;
-        n.limbs.arms[0].rotation.z = 2.5;
-        n.limbs.arms[1].rotation.z = -2.5;
-        n.g.position.y = Math.abs(Math.sin((1.2 - n.timer) * 9)) * 0.25;
-        if (n.timer <= 0) {
-          n.limbs.arms[0].rotation.z = n.limbs.arms[1].rotation.z = 0;
-          n.g.position.y = 0;
-          n.mode = "walk";
-        }
+        if (n.timer <= 0) n.mode = "walk";
       } else if (n.mode === "pause") {
         n.timer -= dt;
         if (n.timer <= 0) { n.mode = "walk"; n.timer = 4 + (n.phase % 5); }
@@ -144,15 +116,10 @@ export function buildNPCs(scene, rng, rawPaths, count) {
         if (n.timer <= 0) { n.mode = "pause"; n.timer = 1 + (n.phase % 2); }
       }
 
-      // limb swing + bob (skipped while reacting)
-      if (n.mode !== "react") {
-        const sw = Math.sin(n.phase) * 0.55;
-        n.limbs.legs[0].rotation.x = sw;
-        n.limbs.legs[1].rotation.x = -sw;
-        n.limbs.arms[0].rotation.x = -sw * 0.8;
-        n.limbs.arms[1].rotation.x = sw * 0.8;
-        n.g.position.y = Math.abs(Math.sin(n.phase)) * 0.04;
-      }
+      setClip(n);
+      if (n.mode === "walk" && n.clip) n.clip.timeScale = n.speed / 1.5; // feet match ground speed
+      n.g.visible = distCar < 130; if (distCar < 60) n.char.mixer.update(dt); // too far to see the legs move
+      n.g.position.y = n.path.y;
       n.g.position.x = n.x;
       n.g.position.z = n.z;
     }

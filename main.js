@@ -1,680 +1,360 @@
-// Boot, simulation loop, camera, input merging, interactions.
+// Boot, game loop, camera, input and the outdoors ↔ indoors flow.
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { SEED, WORLD, CAR, ABOUT, PALETTE } from "./config.js";
+import { SEED, WORLD, FLY, ABOUT } from "./config.js";
 import { STR } from "./strings.js";
-import { makeTextures } from "./textures.js";
-import { loadAssets } from "./assets.js";
-import { buildTown } from "./world.js";
-import { buildCar, stepCar, syncCarVisual, loadCarModel } from "./car.js";
+import { mulberry32, snow, loadSurfaces, LIT } from "./geo.js";
+import { buildTown, wind, glowScale } from "./town.js";
+import { loopAt, AREAS, SIGHTS, floorAt } from "./land.js";
+import { loadCharacters, makeCharacter, CHARACTERS } from "./characters.js";
+import { buildBroom, stepBroom, poseBroom, teleport, touch } from "./broom.js";
+import { buildWalker, stepWalk, poseWalker, raiseArm, dryAt } from "./walk.js";
+import { createMagic, SPELLS } from "./magic.js";
 import { buildNPCs } from "./npcs.js";
-import { buildShowroom } from "./showroom.js";
+import { Rooms } from "./rooms.js";
 import { createWeather } from "./weather.js";
 import { GameAudio } from "./audio.js";
 import { UI } from "./ui.js";
+import { loadLocal } from "./local.js";
+import { cam, settle, kick, applyCam, approach, tween, titleIn, createPicture } from "./fx.js";
 
-// ---------- seeded rng (determinism: same town every load) ----------
-function mulberry32(a) {
-  return function () {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const rng = mulberry32(SEED);
+const Qs = new URLSearchParams(location.search), rng = mulberry32(SEED);
 
-const loadingEl = document.getElementById("loading");
-loadingEl.querySelector("p").textContent = STR.loading;
+// ---------- loading screen ----------
+const ld = document.getElementById("loading"), ldFill = ld.querySelector(".fill"), ldPct = ld.querySelector(".pct"), ldTip = ld.querySelector(".ld-tip");
+let done = 0, tip = 0; const total = CHARACTERS.length + 3; // people, sky, surfaces, building the world
+const tick = () => { const p = Math.round((++done / total) * 100); ldFill.style.width = p + "%"; ldPct.textContent = p + "%"; ld.setAttribute("aria-valuenow", p); };
+ldTip.textContent = STR.loadingTips[0];
+const tipTimer = setInterval(() => { ldTip.textContent = STR.loadingTips[++tip % STR.loadingTips.length]; }, 2800);
 
-// ---------- renderer / scene ----------
-const canvas = document.getElementById("c");
-canvas.setAttribute("aria-label", STR.a11y.canvas);
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.82;
-
-// mobile / touch = lite chain; desktop gets MSAA + AO + bloom
-const lowEnd = matchMedia("(pointer: coarse)").matches || new URLSearchParams(location.search).has("touch");
-let composer = null, bloomPass = null;
-
-const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(PALETTE.fog, 150, 470);
-
-// soft studio environment — gentle, realistic shading on matte surfaces + car gloss
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-
-const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 900);
-const BASE_FOV = 62;
-
-function dprCap() {
-  return Math.min(devicePixelRatio || 1, Math.min(innerWidth, innerHeight) < 700 ? 1.5 : 2);
-}
+// ---------- renderer ----------
+const canvas = document.getElementById("c"); canvas.setAttribute("aria-label", STR.a11y.canvas);
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 1100);
+const picture = createPicture(renderer, { on: !matchMedia("(pointer: coarse)").matches && !Qs.has("plain") });
+let maxDpr = 2; // lowered step by step if the machine can't keep up
 function resize() {
-  renderer.setPixelRatio(dprCap());
-  renderer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  if (composer) { composer.setPixelRatio(dprCap()); composer.setSize(innerWidth, innerHeight); }
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr)); renderer.setSize(innerWidth, innerHeight); picture.size(innerWidth, innerHeight, renderer.getPixelRatio());
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
-addEventListener("resize", resize);
-addEventListener("orientationchange", resize);
-resize();
+addEventListener("resize", resize); resize();
 
-// gradient sky dome
-const sky = new THREE.Mesh(
-  new THREE.SphereGeometry(700, 20, 12),
-  new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      top: { value: new THREE.Color(PALETTE.skyTop) },
-      bottom: { value: new THREE.Color(PALETTE.skyBottom) },
-    },
-    vertexShader: `varying float vY; void main(){ vY = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 top; uniform vec3 bottom; varying float vY;
-      void main(){ float k = smoothstep(-0.08, 0.5, vY); gl_FragColor = vec4(mix(bottom, top, k), 1.0); }`,
-  })
-);
+const scene = new THREE.Scene(); scene.fog = new THREE.Fog("#7a6e96", 110, 640);
+const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 20), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, uniforms: { top: { value: new THREE.Color("#1d2459") }, bottom: { value: new THREE.Color("#dc8f7c") }, stars: { value: 0.75 }, t: wind },
+  vertexShader: "varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }",
+  fragmentShader: `uniform vec3 top, bottom; uniform float stars, t; varying vec3 d;
+    float h21(vec2 p){ p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+    float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
+    void main(){ vec3 v = normalize(d); vec3 c = mix(bottom, top, smoothstep(-.03, .42, v.y)); // horizon to zenith, stars, a big moon
+      vec3 g = v * 95., id = floor(g); float r = fract(sin(dot(id, vec3(12.99, 78.23, 37.72))) * 43758.55);
+      c += vec3(.95, .93, 1.) * step(.982, r) * smoothstep(.34, 0., length(fract(g) - .5)) * smoothstep(.06, .4, v.y) * stars * (.65 + .35 * sin(t * 2. + r * 900.));
+      float m = dot(v, normalize(vec3(.30, .30, -.90))); float disc = smoothstep(.99915, .99925, m); vec3 q = v * 34.;
+      c += (vec3(1., .86, .62) * pow(max(m, 0.), 260.) * .5 + vec3(.9, .6, .6) * pow(max(m, 0.), 18.) * .16) * (.35 + .65 * stars);
+      vec2 u = v.xz / (max(v.y, 0.) + .16) * 1.3 + t * .004; float f = 0., a = .5; for (int i = 0; i < 4; i++) { f += a * vn(u); u = u * 2.1 + 3.7; a *= .5; } // drifting cloud
+      c = mix(c, mix(bottom, top, .35) * 1.12, smoothstep(.42, .75, f) * .6 * smoothstep(.0, .12, v.y));
+      c = mix(c, vec3(1., .94, .8) * (.62 + .5 * vn(q.xy * 5.)), disc * (.25 + .75 * smoothstep(0., .5, stars)));
+      gl_FragColor = vec4(c, 1.);\n#include <colorspace_fragment>\n}`,
+}));
 scene.add(sky);
-
-const hemi = new THREE.HemisphereLight(0xdcefff, 0xeadfc8, 0.3);
-scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff2d6, 2.45);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = sun.shadow.camera.bottom = -60;
-sun.shadow.camera.right = sun.shadow.camera.top = 60;
-sun.shadow.camera.near = 10;
-sun.shadow.camera.far = 240;
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.02;
-sun.shadow.radius = 4;
-scene.add(sun, sun.target);
-const fill = new THREE.DirectionalLight(0xbcd6ff, 0.22);
-fill.position.set(-50, 34, -30);
-scene.add(fill);
-
-// ---------- post-processing ----------
-const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uSat: { value: 1.08 }, uContrast: { value: 1.1 }, uWarm: { value: 0.012 }, uVig: { value: 0.4 } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uSat, uContrast, uWarm, uVig; varying vec2 vUv;
-    void main(){
-      vec3 c = texture2D(tDiffuse, vUv).rgb;
-      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(vec3(l), c, uSat);                       // saturation boost (objects pop)
-      c = (c - 0.5) * uContrast + 0.5;                 // contrast (de-wash)
-      c += vec3(uWarm, uWarm * 0.35, -uWarm * 0.55);   // subtle warm grade
-      float r = length(vUv - 0.5);
-      c *= 1.0 - smoothstep(0.52, 0.95, r) * uVig;     // vignette
-      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
-    }`,
-};
-// HDR + MSAA render target so post-processing keeps crisp, anti-aliased edges
-const composerRT = new THREE.WebGLRenderTarget(1, 1, {
-  type: THREE.HalfFloatType,
-  samples: lowEnd ? 2 : 4, // anti-aliasing on every device; GTAO/bloom are desktop-only
-});
-composer = new EffectComposer(renderer, composerRT);
-composer.addPass(new RenderPass(scene, camera));
-if (!lowEnd) {
-  // ground-truth ambient occlusion — soft contact shadows for depth (no haloing)
-  const gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
-  gtao.output = GTAOPass.OUTPUT.Default;
-  gtao.updateGtaoMaterial({
-    radius: 2.6, distanceExponent: 1.0, thickness: 1.6, scale: 1.05,
-    samples: 8, distanceFallOff: 1.0, screenSpaceRadius: false,
-  });
-  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, radiusExponent: 1, rings: 2, samples: 8 });
-  composer.addPass(gtao);
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.26, 0.7, 0.86);
-  composer.addPass(bloomPass);
+const hemi = new THREE.HemisphereLight("#aeb8dc", "#6d6572", 0.7), sun = new THREE.DirectionalLight("#ffcfa0", 2.3);
+const SHADOW = 46, sunDir = new THREE.Vector3(-0.62, 0.55, 0.56).normalize();
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.06; sun.shadow.bias = -0.0004; sun.shadow.radius = 3;
+Object.assign(sun.shadow.camera, { left: -SHADOW, right: SHADOW, top: SHADOW, bottom: -SHADOW, near: 1, far: 420 });
+const fill = new THREE.DirectionalLight("#8f9ac8", 0.35); fill.position.set(0.6, 0.35, -0.7); // lifts street fronts that face away from the sun
+scene.add(hemi, sun, sun.target, fill);
+// The shadow area follows the view in whole-texel steps, so shadow edges never crawl.
+const sr = new THREE.Vector3(0, 1, 0).cross(sunDir).normalize(), su = sunDir.clone().cross(sr), tmp = new THREE.Vector3();
+function aimSun(x, z) {
+  const t = (SHADOW * 2) / sun.shadow.mapSize.x, a = x * sr.x + z * sr.z, b = x * su.x + z * su.z;
+  tmp.set(x, 0, z).addScaledVector(sr, Math.round(a / t) * t - a).addScaledVector(su, Math.round(b / t) * t - b);
+  sun.target.position.copy(tmp); sun.position.copy(tmp).addScaledVector(sunDir, 110); sun.target.updateMatrixWorld();
 }
-composer.addPass(new OutputPass());
-composer.addPass(new ShaderPass(GradeShader));
-composer.setPixelRatio(dprCap());
-composer.setSize(innerWidth, innerHeight);
 
-// ---------- world / car / npcs ----------
-const textures = makeTextures(rng);
-// Load the KayKit kit before building the town (top-level await — the loading
-// screen stays up until models are ready).
-const [assets, carModel] = await Promise.all([
-  loadAssets((d, t) => {
-    const p = loadingEl.querySelector("p");
-    if (p) p.textContent = `${STR.loading} (${d}/${t})`;
-  }),
-  loadCarModel(),
-]);
-const town = buildTown(scene, rng, textures, assets);
-const car = buildCar(carModel);
-scene.add(car.group);
-const npcs = buildNPCs(scene, rng, town.npcPaths, WORLD.npcCount);
+// ---------- build ----------
+async function skyLight() { // a small HDR dusk lights every surface
+  const raw = new Uint8Array(await (await fetch("./assets/real/dusk.rgbe")).arrayBuffer()), W = 256, H = 128, f = new Float32Array(W * H * 4); for (let i = 0; i < W * H; i++) { const e = 2 ** (raw[i * 4 + 3] - 128) / 255, o = ((H - 1 - Math.floor(i / W)) * W + (i % W)) * 4; for (let k = 0; k < 3; k++) f[o + k] = raw[i * 4 + k] * e; f[o + 3] = 1; }
+  const t = new THREE.DataTexture(f, W, H, THREE.RGBAFormat, THREE.FloatType); t.mapping = THREE.EquirectangularReflectionMapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; const g = new THREE.PMREMGenerator(renderer), env = g.fromEquirectangular(t).texture; g.dispose(); t.dispose(); return env;
+}
+const [chars, env] = await Promise.all([loadCharacters(tick), skyLight().finally(tick), loadSurfaces().finally(tick)]); scene.environment = env; chars.env = env;
+await new Promise((r) => setTimeout(r, 30)); // let the bar paint before the heavy step
+const town = buildTown(scene, rng), broom = buildBroom(town.start, chars.Mage); scene.add(broom.group);
+const walker = buildWalker(chars.Mage); if (walker.obj) scene.add(walker.obj);
+const magic = createMagic(scene, { glowTex: town.glowTex, solids: () => town.colliders, onLand: (id, p) => { npcs.honkAt(p.x, p.z); if (id === "ember") town.scatter(p.x, p.z); } });
+const npcs = buildNPCs(scene, rng, town.npcPaths, WORLD.npcCount, chars), rooms = new Rooms(chars, town.glowTex);
+const audio = new GameAudio(), weather = createWeather(scene, { sky, sun, hemi, lit: [LIT, town.ground.material] }, audio), ui = new UI();
+ui.initMinimap(town.shops); ui.setWeatherIcon(weather.preset.icon);
 
-// the "enter the building" interior (hidden above the town; camera teleports in)
-const showroom = buildShowroom(scene, assets);
+// Towny, waving on the pavement
+const greeter = { ...town.greeterSpot, cool: 0, talk: 0, line: 0 };
+if (chars.Mage) {
+  const c = makeCharacter(chars.Mage, { scale: 0.8, tint: "#3f5a52" }); Object.assign(greeter, c); c.obj.position.set(greeter.x, 0.16, greeter.z); c.obj.rotation.y = greeter.rotY; scene.add(c.obj);
+  c.actions.Idle?.play();
+  c.mixer.addEventListener("finished", () => c.actions.Idle.reset().crossFadeFrom(c.actions.Cheer, 0.3, false).play());
+}
+function wave() { const a = greeter.actions; if (!a?.Cheer || a.Cheer.isRunning()) return; a.Cheer.reset().setLoop(THREE.LoopOnce, 1); a.Cheer.clampWhenFinished = true; a.Cheer.crossFadeFrom(a.Idle, 0.2, false).play(); }
 
-// fade overlay for the enter/exit transition
-const fadeEl = document.createElement("div");
-fadeEl.className = "fade-overlay";
-document.body.appendChild(fadeEl);
-
-const audio = new GameAudio();
-const weather = createWeather(scene, { sky, sun, hemi, renderer }, audio);
-const ui = new UI();
-ui.initMinimap();
-ui.setWeatherIcon(weather.preset.icon);
-let lastWeatherName = weather.name;
-
-// ---------- progress persistence ----------
-let turboUnlocked = false;
-let completedBefore = false;
+// ---------- saved progress ----------
+let turbo = false;
 try {
-  const saved = JSON.parse(localStorage.getItem("gtown.visited") || "[]");
-  for (const s of town.shops) if (saved.includes(s.biz.id)) { s.visited = true; s.marker.material.opacity = 0.25; }
-  completedBefore = localStorage.getItem("gtown.done") === "1";
-  turboUnlocked = completedBefore;
-} catch (e) { /* private mode — session-only progress */ }
-function persist() {
-  try {
-    localStorage.setItem("gtown.visited", JSON.stringify(town.shops.filter((s) => s.visited).map((s) => s.biz.id)));
-    if (completedBefore) localStorage.setItem("gtown.done", "1");
-  } catch (e) { /* ignore */ }
-}
-const visitedCount = () => town.shops.filter((s) => s.visited).length;
-ui.setProgress(visitedCount(), town.shops.length);
-if (turboUnlocked) { ui.showTurbo(); ui.showTurboBtn?.(); }
-
-// ---------- greeter ----------
-const greeter = {
-  obj: null, mixer: null, actions: {}, current: null,
-  x: town.greeterSpot.x, z: town.greeterSpot.z,
-  waveCooldown: 0, passbyTimer: 0,
-};
-function playClip(name, { once = false } = {}) {
-  const a = greeter.actions[name];
-  if (!a || greeter.current === a && !once) return;
-  a.reset();
-  if (once) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
-  else a.setLoop(THREE.LoopRepeat, Infinity);
-  if (greeter.current && greeter.current !== a) { a.crossFadeFrom(greeter.current, 0.35, false); }
-  a.play();
-  greeter.current = a;
-}
-function fallbackGreeter() {
-  const g = new THREE.Group();
-  const mat = (c) => new THREE.MeshStandardMaterial({ color: c, flatShading: true });
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.5, 0.9, 3, 10), mat("#7cc7c0"));
-  body.position.y = 1.5;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), mat("#f5d3b3"));
-  head.position.y = 2.6;
-  g.add(body, head);
-  return g;
-}
-new GLTFLoader().load(
-  "./assets/greeter.glb",
-  (gltf) => {
-    const obj = gltf.scene;
-    // RobotExpressive is ~6.7 units tall at scale 1 (its rig inflates Box3,
-    // so auto-fit can't be trusted) — a fixed scale puts it at ~2.7 units.
-    obj.scale.setScalar(0.4);
-    obj.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
-    obj.position.set(greeter.x, 0, greeter.z);
-    obj.rotation.y = town.greeterSpot.rotY;
-    scene.add(obj);
-    greeter.obj = obj;
-    greeter.mixer = new THREE.AnimationMixer(obj);
-    for (const clip of gltf.animations) greeter.actions[clip.name] = greeter.mixer.clipAction(clip);
-    greeter.mixer.addEventListener("finished", () => playClip("Idle"));
-    playClip("Wave");
-    ready();
-  },
-  undefined,
-  () => {
-    const obj = fallbackGreeter();
-    obj.position.set(greeter.x, 0, greeter.z);
-    obj.rotation.y = town.greeterSpot.rotY;
-    scene.add(obj);
-    greeter.obj = obj;
-    ready();
-  }
-);
+  const v = JSON.parse(localStorage.getItem("gtown.visited") || "[]"); for (const s of town.shops) s.visited = v.includes(s.biz.id);
+  turbo = localStorage.getItem("gtown.done") === "1";
+} catch { /* private mode: progress lasts for this visit */ }
+function save() { try { localStorage.setItem("gtown.visited", JSON.stringify(town.shops.filter((s) => s.visited).map((s) => s.biz.id))); if (turbo) localStorage.setItem("gtown.done", "1"); } catch { /* ignore */ } }
+ui.setProgress(town.shops); if (turbo) ui.unlockTurbo();
 
 // ---------- input ----------
-const held = new Set();
-const edges = new Set();
-const HOLD_BIND = {
-  KeyW: "throttle", ArrowUp: "throttle",
-  KeyS: "brake", ArrowDown: "brake",
-  KeyA: "left", ArrowLeft: "left",
-  KeyD: "right", ArrowRight: "right",
-  Space: "handbrake",
-  ShiftLeft: "turbo", ShiftRight: "turbo",
-};
-const EDGE_BIND = { KeyE: "interact", Enter: "interact", KeyH: "honk", KeyC: "camera", KeyM: "mute", Escape: "close" };
+const held = new Set(), edges = new Set();
+const HOLD = { KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", Space: "rise", KeyQ: "sink", ShiftLeft: "turbo", ShiftRight: "turbo" };
+const EDGE = { KeyE: "interact", Enter: "interact", KeyH: "spark", KeyF: "mount", Digit1: "ember", Digit2: "frost", Digit3: "gale", Digit4: "way", KeyC: "camera", KeyM: "mute", Escape: "close" };
 addEventListener("keydown", (e) => {
-  if (state === "intro" && (e.code === "Enter" || e.code === "Space")) { startGame(); e.preventDefault(); return; }
-  const h = HOLD_BIND[e.code];
-  if (h) { held.add(h); e.preventDefault(); }
-  const ed = EDGE_BIND[e.code];
-  if (ed && !e.repeat) { edges.add(ed); if (e.code !== "Escape") e.preventDefault(); }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const onControl = e.target.closest?.("button,a"); // Enter / Space must still press a focused button
+  if (onControl && (e.code === "Enter" || e.code === "Space")) return;
+  if (state === "intro") { if ((e.code === "Enter" || e.code === "Space") && !ui.modal) { start(); e.preventDefault(); } else if (e.code === "Escape") ui.close(); return; }
+  if (HOLD[e.code]) { held.add(HOLD[e.code]); if (!ui.modal) e.preventDefault(); }
+  if (EDGE[e.code] && !e.repeat) edges.add(EDGE[e.code]);
 });
-addEventListener("keyup", (e) => { const h = HOLD_BIND[e.code]; if (h) held.delete(h); });
+addEventListener("keyup", (e) => held.delete(HOLD[e.code]));
+addEventListener("blur", () => held.clear()); // never leave a key stuck down
+document.addEventListener("visibilitychange", () => { held.clear(); if (document.hidden) audio.suspend(); else { last = performance.now(); if (state !== "intro" && state !== "loading") audio.resume(); } });
 
-const padPrev = {};
-function pollPad() {
-  const out = { steer: 0, throttle: 0, brake: 0, turbo: false };
+const padPrev = {}; let tInteract = false, tSpark = false, tMount = false;
+function readInput() {
+  const t = ui.touch, o = { steer: t.steer, throttle: t.throttle, brake: t.brake, turbo: t.turbo, climb: (held.has("rise") || t.rise ? 1 : 0) - (held.has("sink") || t.sink ? 1 : 0) };
+  if (t.interact && !tInteract) edges.add("interact"); tInteract = t.interact;
+  if (t.spark && !tSpark) edges.add("spark"); tSpark = t.spark; if (t.mount && !tMount) edges.add("mount"); tMount = t.mount;
   for (const gp of navigator.getGamepads?.() ?? []) {
     if (!gp) continue;
-    const ax = gp.axes[0] || 0;
-    if (Math.abs(ax) > 0.15) out.steer += ax;
-    out.throttle = Math.max(out.throttle, gp.buttons[7]?.value || 0);
-    out.brake = Math.max(out.brake, gp.buttons[6]?.value || 0);
-    out.turbo = out.turbo || gp.buttons[5]?.pressed;
-    for (const [btn, cmd] of [[0, "interact"], [2, "honk"], [3, "camera"], [1, "close"]]) {
-      const p = gp.buttons[btn]?.pressed;
-      if (p && !padPrev[btn]) edges.add(cmd);
-      padPrev[btn] = p;
-    }
+    if (Math.abs(gp.axes[0] || 0) > 0.15) o.steer += gp.axes[0];
+    o.throttle += gp.buttons[7]?.value || 0; o.brake += gp.buttons[6]?.value || 0; o.turbo ||= gp.buttons[5]?.pressed;
+    if (state !== "room" && Math.abs(gp.axes[3] || 0) > 0.2) o.climb -= gp.axes[3];
+    if (state === "room" && Math.abs(gp.axes[1] || 0) > 0.15) { if (gp.axes[1] < 0) o.throttle -= gp.axes[1]; else o.brake += gp.axes[1]; }
+    [[0, "interact"], [2, "spark"], [3, "camera"], [1, "close"], [4, "mount"], [12, "ember"], [14, "frost"], [15, "gale"], [13, "way"]].forEach(([b, c]) => { const p = gp.buttons[b]?.pressed; if (p && !padPrev[b]) edges.add(c); padPrev[b] = p; });
   }
-  return out;
+  if (ui.modal || (state !== "play" && state !== "room")) return { steer: 0, throttle: 0, brake: 0, turbo: false, climb: 0 };
+  if (held.has("up")) o.throttle = 1; if (held.has("down")) o.brake = 1; if (held.has("turbo")) o.turbo = true;
+  o.steer = Math.max(-1, Math.min(1, o.steer + (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0)));
+  o.throttle = Math.min(1, o.throttle); o.brake = Math.min(1, o.brake);
+  return o;
 }
+// drag to look around
+let drag = null, lookYaw = 0, lookPitch = 0;
+canvas.addEventListener("pointerdown", (e) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY, far: 0, at: e.timeStamp }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = (e.clientX - drag.x) * 0.0052, dy = (e.clientY - drag.y) * 0.004; drag.far += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y); drag.x = e.clientX; drag.y = e.clientY;
+  if (state === "room") rooms.look(dx, dy); else if (state === "play" && walker.on) { broom.state.heading += dx; broom.prev.heading += dx; yaw += dx; lookPitch = Math.max(-0.45, Math.min(0.7, lookPitch + dy)); } else if (state === "play") { lookYaw = Math.max(-2.9, Math.min(2.9, lookYaw + dx)); lookPitch = Math.max(-0.2, Math.min(0.7, lookPitch + dy)); }
+});
+canvas.addEventListener("pointerup", (e) => { if (drag && !ui.isTouch && drag.far < 6 && e.timeStamp - drag.at < 350 && (state === "play" || state === "room")) edges.add("spark"); drag = null; }); // a click casts, a drag looks
+canvas.addEventListener("pointercancel", () => { drag = null; });
 
-let touchInteractPrev = false, touchHonkPrev = false;
-function mergedInput() {
-  const pad = pollPad();
-  const t = ui.touch;
-  if (t.interact && !touchInteractPrev) edges.add("interact");
-  touchInteractPrev = t.interact;
-  if (t.honk && !touchHonkPrev) edges.add("honk");
-  touchHonkPrev = t.honk;
-  const anyModal = ui.cardOpen || ui.helpOpen || ui.completeOpen;
-  if (anyModal || state !== "play") {
-    return { steer: 0, throttle: 0, brake: 0, handbrake: false, turbo: false };
-  }
-  let steer = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0);
-  steer += pad.steer + t.steer;
-  return {
-    steer: Math.max(-1, Math.min(1, steer)),
-    throttle: Math.min(1, (held.has("throttle") ? 1 : 0) + pad.throttle + t.throttle),
-    brake: Math.min(1, (held.has("brake") ? 1 : 0) + pad.brake + t.brake),
-    handbrake: held.has("handbrake"),
-    turbo: held.has("turbo") || pad.turbo || t.turbo,
-  };
-}
-
-// ---------- ui wiring ----------
+// ---------- UI wiring ----------
 let muted = false;
-function toggleMute() {
-  muted = !muted;
-  audio.setMuted(muted);
-  ui.setMuteIcon(muted);
-}
-ui.muteBtn.addEventListener("click", toggleMute);
-ui.weatherBtn.addEventListener("click", () => { const p = weather.cycle(); ui.setWeatherIcon(p.icon); });
-ui.camBtn.addEventListener("click", () => edges.add("camera"));
-ui.helpBtn.addEventListener("click", () => ui.toggleHelp());
-ui.helpClose.addEventListener("click", () => ui.toggleHelp(true));
-ui.cardClose.addEventListener("click", closeCard);
-ui.cardWrap.addEventListener("click", (e) => { if (e.target === ui.cardWrap) closeCard(); });
-ui.helpWrap.addEventListener("click", (e) => { if (e.target === ui.helpWrap) ui.toggleHelp(true); });
-ui.doneClose.addEventListener("click", () => ui.hideComplete());
-ui.doneWrap.addEventListener("click", (e) => { if (e.target === ui.doneWrap) ui.hideComplete(); });
-ui.srBack.addEventListener("click", () => exitShowroom());
+const toggleMute = () => { muted = !muted; audio.setMuted(muted); ui.setMuteIcon(muted); if (muted) stopSpeak(); };
+ui.muteBtn.onclick = toggleMute; ui.camBtn.onclick = () => edges.add("camera"); ui.helpBtn.onclick = () => ui.open("help");
+ui.onSpell = (id) => edges.add(id); ui.setSpell("ember");
+ui.weatherBtn.onclick = () => ui.setWeatherIcon(weather.cycle().icon);
+ui.prompt.onclick = () => edges.add("interact"); ui.srBack.onclick = () => leave();
+const goTo = (s) => { const go = () => { const a = s.arrive; teleport(broom, a.x, a.z, a.h); lookYaw = 0; snapCam = true; if (state !== "intro") settle({ back: 26, up: 17, side: 9, fov: 6 }, 2.2, "expo.out"); }; if (state === "intro") { go(); start(); } else fadeThrough(go); };
+const visit = (k) => { // arrive just outside a landmark, looking at it, wherever there is open ground
+  const q = { ...AREAS, ...SIGHTS }[k], far = k === "gloam" ? 40 : k === "pitch" ? 34 : k === "root" ? 26 : 13; let best = null;
+  for (let i = 0; i < 16; i++) { const t = ({ boat: 2.5, wands: Math.PI / 2 }[k] ?? Math.atan2(-q.x, 60 - q.z)) + (i % 2 ? -1 : 1) * ((i + 1) >> 1) * 0.39, x = q.x + Math.sin(t) * far, z = q.z + Math.cos(t) * far; if (!town.colliders.some((c) => touch(x, z, 1.6, c))) { best = { x, z, h: Math.atan2(q.x - x, z - q.z) }; break; } }
+  goTo({ arrive: best ?? { x: q.x, z: q.z + far, h: 0 } });
+};
+ui.mapBtn.onclick = ui.introList.onclick = () => ui.showList(town.shops, goTo, visit);
+ui.startBtn.onclick = () => start();
+// buttons should not keep focus, or Space / Enter would press them again while driving
+document.addEventListener("click", (e) => { if (!ui.modal) e.target.closest?.("button")?.blur(); });
+ui.onClose = () => { if (party) { party = false; celebrate(); } };
 
-let pendingComplete = false;
-function closeCard() {
-  ui.hideCard();
-  if (pendingComplete) {
-    pendingComplete = false;
-    celebrate();
-  }
+// ---------- flow: loading → intro → flying → play ⇄ room ----------
+let state = "loading", flyK = 0, party = false, snapCam = false;
+const fadeEl = document.createElement("div"); fadeEl.className = "fade"; document.body.appendChild(fadeEl);
+let fading = false;
+function fadeThrough(mid) { // cover the screen, swap, then uncover
+  if (fading) return; fading = true; fadeEl.classList.add("on");
+  setTimeout(() => { mid(); requestAnimationFrame(() => requestAnimationFrame(() => { fadeEl.classList.remove("on"); fading = false; })); }, 340);
 }
-function celebrate() {
-  completedBefore = true;
-  turboUnlocked = true;
-  persist();
-  audio.fireworks();
-  ui.confetti(150);
-  ui.showTurbo();
-  ui.showTurboBtn?.();
-  ui.showComplete(ABOUT.links[1]?.url || ABOUT.links[0]?.url || "#");
-}
-
-// ---------- interactions ----------
-function nearestTarget() {
-  const s = car.state;
-  let best = null, bestD = 1e9;
-  for (const shop of town.shops) {
-    const d = Math.hypot(s.x - shop.doorX, s.z - shop.doorZ);
-    if (d < WORLD.shopTrigger && d < bestD) { best = { kind: "shop", shop }; bestD = d; }
-  }
-  const gd = Math.hypot(s.x - greeter.x, s.z - greeter.z);
-  if (gd < 8 && gd < bestD) best = { kind: "greeter" };
-  return best;
-}
-
-function openTarget(target) {
-  if (target.kind === "greeter") {
-    playClip("Wave", { once: true });
-    ui.showCard({
-      icon: "👋", name: ABOUT.name, tagline: ABOUT.title, blurb: ABOUT.bio,
-      tech: [], links: ABOUT.links, accent: "#f4c84a", visited: false,
-    });
-    return;
-  }
-  const shop = target.shop;
-  const biz = shop.biz;
-  const first = !shop.visited;
-  if (first) {
-    shop.visited = true;
-    shop.marker.material.opacity = 0.25;
-    persist();
-    ui.setProgress(visitedCount(), town.shops.length);
-    audio.ding();
-    if (visitedCount() === town.shops.length && !completedBefore) pendingComplete = true;
-  }
-  enterShowroom(biz);
-}
-
-// ---------- showroom (enter the building) ----------
-let fade = 0, fadeTarget = 0, pendingShop = null;
-function enterShowroom(biz) {
-  pendingShop = biz;
-  fadeEl.style.background = biz.accent;
-  fadeTarget = 1;
-  state = "entering";
-}
-function doEnterSwitch() {
-  const biz = pendingShop; pendingShop = null;
-  showroom.setProject(biz);
-  showroom.greet();
-  camera.position.copy(showroom.camPos);
-  camera.lookAt(showroom.camLook);
-  ui.showShowroom({ icon: biz.icon, name: biz.name, tagline: biz.tagline, blurb: biz.blurb, tech: biz.tech, url: biz.url, accent: biz.accent });
-  speak(biz.blurb);
-  state = "showroom";
-  fadeTarget = 0;
-}
-function exitShowroom() {
-  if (state !== "showroom" && state !== "entering") return;
-  stopSpeak();
-  fadeEl.style.background = "#0e0f13";
-  fadeTarget = 1;
-  state = "exiting";
-}
-function doExitSwitch() {
-  ui.hideShowroom();
-  state = "play";
-  fadeTarget = 0;
-  if (pendingComplete) { pendingComplete = false; celebrate(); }
-}
-function speak(text) {
-  if (muted || !("speechSynthesis" in window)) return;
-  try {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.03; u.pitch = 1.05; u.volume = 0.95;
-    speechSynthesis.speak(u);
-  } catch (e) { /* unsupported */ }
-}
-function stopSpeak() { try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) { /* ignore */ } }
-
-// ---------- camera ----------
-let camMode = "chase"; // chase | orbit
-let orbitAngle = 0;
-let shake = 0;
-const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
-const introAnchor = new THREE.Vector3(), introLook = new THREE.Vector3();
-{
-  const g = town.greeterSpot;
-  const fx = Math.sin(g.rotY), fz = Math.cos(g.rotY);
-  introAnchor.set(g.x + fx * 4.8 + fz * 1.2, 2.35, g.z + fz * 4.8 - fx * 1.2);
-  introLook.set(g.x, 1.75, g.z);
-}
-camera.position.copy(introAnchor);
-camera.lookAt(introLook);
-
-function chaseTargets(out, lookOut, rdt) {
-  const s = car.state;
-  const D = 10.5 + Math.abs(s.speed) * 0.12;
-  out.set(s.x - Math.sin(s.heading) * D, 6.2, s.z + Math.cos(s.heading) * D);
-  lookOut.set(s.x + Math.sin(s.heading) * 5, 1.7, s.z - Math.cos(s.heading) * 5);
-}
-
-// ---------- state machine ----------
-let state = "loading"; // loading → intro → starting → play
-let startK = 0;
-let bubbleIdx = 0, bubbleTimer = 0;
-
-function ready() {
-  loadingEl.classList.add("gone");
-  setTimeout(() => loadingEl.remove(), 700);
-  state = "intro";
-  ui.onStart(startGame);
-}
-function startGame() {
+function start() {
   if (state !== "intro") return;
-  audio.init();
-  audio.resume();
-  audio.startMusic();
-  audio.setMuted(muted);
-  state = "starting";
-  startK = 0;
-  ui.hideIntro();
-  ui.showHUD();
-  ui.setBubble("", 0, 0, false);
-  playClip("Idle");
+  audio.init(); audio.resume(); audio.startMusic(); audio.setMuted(muted);
+  state = "flying"; flyK = 0; ui.hideIntro(); wave(); const f = { k: 0 }; tween(f, { k: 1, duration: 2.6, ease: "power3.inOut", onUpdate: () => { flyK = f.k; } });
+}
+function enter(shop) {
+  if (fading) return;
+  broom.state.vx = broom.state.vy = broom.state.vz = 0; ui.setPrompt(null); ui.setBubble(null);
+  approach(() => fadeThrough(() => {
+    settle({ back: 3.2, up: 1.3, fov: 10 }, 1.7); ui.setBubble(null); ui.toast.classList.add("off"); greeter.talk = 0; // nothing from the street follows you in
+    rooms.enter(shop.biz); state = "room"; cardUntil = 0; spoke = false; near = {}; ui.showRoom(shop.biz); rooms.render(camera, 1, 0, true); audio.ding();
+    if (!shop.visited) { shop.visited = true; ui.setProgress(town.shops); if (!turbo && town.shops.every((s) => s.visited)) party = true; save(); }
+  }));
+}
+function leave() {
+  if (state !== "room" || fading) return;
+  stopSpeak(); fadeThrough(() => { state = "play"; ui.hideRoom(); ui.setPrompt(null); snapCam = true; settle({ back: -4, up: -0.6, fov: -8 }, 1.5); if (party) { party = false; celebrate(); } });
+}
+function celebrate() { turbo = true; save(); audio.fireworks(); ui.confetti(140); ui.unlockTurbo(); ui.showComplete(ABOUT.links[1]?.url || ABOUT.links[0].url); }
+function speak(text) { if (muted || !window.speechSynthesis) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.03; u.volume = 0.9; speechSynthesis.speak(u); }
+function stopSpeak() { window.speechSynthesis?.cancel(); }
+
+// ---------- on foot, and magic ----------
+let cardUntil = 0, landing = 0, spell = "ember", ready = 0; const aim = new THREE.Vector3(), tipAt = new THREE.Vector3();
+function mount(on) { // on = true: back on the broom
+  if (!walker.obj) return; walker.on = !on; walker.obj.visible = !on; if (broom.rider) broom.rider.obj.visible = on; landing = 0; walker.vy = 0; walker.grounded = true; walker.pace = 0; walker.pet = null; walker.face = broom.state.heading; walker.clip = null; lookYaw = lookPitch = 0;
+  broom.state.vx = broom.state.vz = broom.state.vy = 0; Object.assign(broom.prev, broom.state); ui.setFoot(!on); audio.whoosh(); if (!on) ui.say(STR.foot.on, 3200);
+}
+function nextShop() { const s = broom.state, d = (q) => Math.hypot(q.doorX - s.x, q.doorZ - s.z), left = town.shops.filter((q) => !q.visited).sort((a, b) => d(a) - d(b)); return left[0] ?? null; }
+function castFromKeys() { if (ui.modal) return; for (const { id } of SPELLS) if (edges.has(id)) castSpell(id); if (edges.has("spark")) castSpell(spell); }
+function castSpell(id) {
+  if (simT < ready) return; ready = simT + 0.42; spell = id; ui.setSpell(id); audio.cast(id);
+  picture.flash(SPELLS.find((q) => q.id === id).color, id === "gale" ? 0.5 : 0.28); kick(id === "gale" ? { back: 1.8, fov: 13 } : { back: 0.35, fov: 1.6 }, id === "gale" ? 1.1 : 0.5);
+  if (state === "room") { rooms.cast(id); if (id === "way") cardUntil = simT + 6; return; }
+  const s = broom.state, who = walker.on ? walker : broom.rider, a = s.heading + (walker.on ? 0 : lookYaw); if (who) who.cast = 0.75; walker.face = walker.on ? a : walker.face;
+  if (who?.tip && !walker.on) who.tip.getWorldPosition(tipAt); else tipAt.set(s.x + Math.sin(a) * 1.1 + Math.cos(a) * 1.05, s.y + 1.05, s.z - Math.cos(a) * 1.1 + Math.sin(a) * 1.05); // where the raised wand ends
+  aim.set(Math.sin(a), walker.on ? 0.14 - lookPitch * 0.8 : -0.05 - lookPitch * 0.6, -Math.cos(a)).normalize(); let to = null;
+  if (id === "gale") { if (walker.on) { walker.vy = 17; walker.grounded = false; } else { s.vx += Math.sin(s.heading) * 14; s.vz -= Math.cos(s.heading) * 14; } npcs.honkAt(s.x, s.z); }
+  if (id === "ember") town.scatter(s.x, s.z);
+  if (id === "way") { const q = nextShop(); to = q ? { x: q.doorX, z: q.doorZ } : { x: 0, z: -283 }; ui.say(q ? q.biz.name : STR.allSeen, 2600); }
+  magic.cast(id, tipAt, aim, to); if (Math.hypot(s.x - greeter.x, s.z - greeter.z) < 20) wave();
+}
+function nearest() {
+  const s = broom.state; if (s.y > 7) return null; let best = null, bd = WORLD.shopTrigger;
+  for (const shop of town.shops) { const d = Math.hypot(s.x - shop.doorX, s.z - shop.doorZ); if (d < bd) { best = shop; bd = d; } }
+  return best ?? (Math.hypot(s.x - greeter.x, s.z - greeter.z) < 6 && Math.abs(s.speed) < 3 ? "greeter" : null);
 }
 
-// ---------- fixed-timestep loop ----------
-const STEP = 1000 / 60;
-let acc = 0, last = performance.now(), paused = false;
-let frames = 0, fpsAt = last, fps = 0;
-addEventListener("blur", () => { paused = true; audio.suspend(); });
-addEventListener("focus", () => { paused = false; last = performance.now(); if (state !== "intro" && state !== "loading") audio.resume(); });
-
-const dev = new URLSearchParams(location.search).has("dev");
-const devEl = document.getElementById("dev");
-if (dev) devEl.style.display = "block";
-
-// debug handle — only when ?dev, so the shipped build stays clean
-if (dev) {
-  window.__game = { scene, camera, car, town, greeter, showroom, renderer, ui, get state() { return state; }, get held() { return held; }, get paused() { return paused; }, get edges() { return edges; }, mergedInput, nearestTarget, openTarget, THREE };
-}
-
-let simT = 0, chirpAt = 5, mmFlip = false;
-let lastSurface = "road", lastEv = { surface: "road" };
-let lastInput = { steer: 0, throttle: 0, brake: 0, handbrake: false, turbo: false };
-
-function update(dtMs) {
-  const dt = dtMs / 1000;
-  simT += dt;
-  const input = mergedInput();
-  lastInput = input;
-
-  if (edges.has("close")) {
-    if (ui.cardOpen) closeCard();
-    else if (ui.helpOpen) ui.toggleHelp(true);
-    else if (ui.completeOpen) ui.hideComplete();
-    else if (state === "showroom") exitShowroom();
+// ---------- things to find: named places, and the ring run on the broom pitch ----------
+const PLACES = { ...AREAS, ...SIGHTS }; let place = "station", ringT = 0;
+function explore() {
+  const { x, y, z } = broom.state; let here = null;
+  for (const k in PLACES) if (Math.hypot(x - PLACES[k].x, z - PLACES[k].z) < PLACES[k].r) here = k;
+  if (state === "play" && here && here !== place) { place = here; ui.say(PLACES[here].name + (here === "pitch" ? ". " + STR.rings.hint : "")); }
+  if (state === "play" && !fading && y < 7) for (const g of town.gates) if (Math.hypot(x - g.x, z - g.z) < 1.7) { audio.whoosh(); fadeThrough(() => { teleport(broom, g.to.x, g.to.z, g.to.h); lookYaw = 0; snapCam = true; settle({ back: -5, fov: 34, roll: 0.35 }, 1.6, "expo.out"); }); }
+  const lit = town.rings.filter((r) => r.lit).length; if (lit) ringT += STEP;
+  for (const r of town.rings) if (!r.lit && Math.hypot(x - r.x, y - r.y, z - r.z) < 3) {
+    if (!lit) ringT = 0;
+    r.lit = true; r.m.material.color.set("#8ff0ff"); audio.ding();
+    if (lit + 1 < town.rings.length) ui.say(STR.rings.count.replace("{n}", lit + 1).replace("{all}", town.rings.length), 1600);
+    else { audio.fireworks(); ui.confetti(90); ui.say(STR.rings.done.replace("{t}", ringT.toFixed(1)), 6000); setTimeout(() => town.rings.forEach((q) => (q.lit = false)), 7000); }
   }
+}
+
+// ---------- fixed-rate simulation ----------
+const STEP = 1 / 60; let simT = 0, chirpAt = 6, spoke = false, near = {}, shake = 0, turboOn = false, helped = false;
+function update() {
+  simT += STEP; const input = readInput();
+  if (edges.has("close") && !ui.close() && state === "room") leave();
   if (edges.has("mute")) toggleMute();
-  if (edges.has("camera") && state === "play") {
-    camMode = camMode === "chase" ? "orbit" : "chase";
-    orbitAngle = Math.atan2(camera.position.x - car.state.x, camera.position.z - car.state.z);
-  }
-
-  if (state === "play" || state === "starting") {
-    lastEv = stepCar(car, dt, input, { surfaceAt: town.surfaceAt, colliders: town.colliders, bound: WORLD.bound }, { turboUnlocked });
-    lastSurface = lastEv.surface;
-    if (lastEv.bumped) { audio.bump(); if (!ui.reducedMotion) shake = 0.3; }
-    npcs.update(dt, simT, car.state.x, car.state.z, car.state.speed);
-    if (greeter.waveCooldown > 0) greeter.waveCooldown -= dt;
-    if (greeter.passbyTimer > 0) greeter.passbyTimer -= dt;
-
-    // drive-by greeting
-    const gd = Math.hypot(car.state.x - greeter.x, car.state.z - greeter.z);
-    if (gd < 11 && greeter.waveCooldown <= 0 && state === "play") {
-      greeter.waveCooldown = 14;
-      greeter.passbyTimer = 2.6;
-      playClip("Wave", { once: true });
+  if (state === "play" || state === "flying") {
+    let ev = { bump: 0, turbo: false }; const s = broom.state;
+    if (walker.on) stepWalk(walker, s, broom.prev, STEP, input, town.colliders);
+    else {
+      const y0 = s.y; if (landing) Object.assign(input, { throttle: 0, brake: Math.abs(s.speed) > 1 ? 1 : 0, climb: -1 }); ev = stepBroom(broom, STEP, input, town.colliders, turbo);
+      if (landing && (landing += STEP) > 0.35 && y0 - s.y < 0.015) { if (dryAt(s.x, s.z)) mount(false); else { landing = 0; ui.say(STR.foot.wet, 2600); } }
     }
-
-    // interaction prompt + action
-    const anyModal = ui.cardOpen || ui.helpOpen || ui.completeOpen;
-    const target = anyModal ? null : nearestTarget();
-    if (target) {
-      ui.showPrompt(target.kind === "shop"
-        ? STR.prompt.visit.replace("{name}", target.shop.biz.name)
-        : `${STR.prompt.talk} — ${STR.greeterName}`);
-      if (edges.has("interact")) openTarget(target);
-    } else {
-      ui.hidePrompt();
-      if (edges.has("interact") && ui.cardOpen) closeCard();
-    }
-
-    if (edges.has("honk") && !anyModal) {
-      audio.horn();
-      npcs.honkAt(car.state.x, car.state.z);
-      playClip("Wave", { once: true });
-    }
-
-    // ambient chirps
-    if (simT > chirpAt) { chirpAt = simT + 5 + Math.random() * 9; audio.chirp(); }
+    turboOn = ev.turbo; explore();
+    if (ev.bump > 4) { audio.bump(); if (!ui.reducedMotion) shake = Math.min(0.35, ev.bump * 0.02); }
+    if (simT > chirpAt) { chirpAt = simT + 6 + Math.random() * 9; audio.chirp(); }
   }
-
-  if (state === "intro") {
-    bubbleTimer -= dt;
-    if (bubbleTimer <= 0) { bubbleTimer = 3.8; bubbleIdx = (bubbleIdx + 1) % STR.introLines.length; }
+  if (state === "play" && !fading) {
+    if (edges.has("camera")) camMode = (camMode + 1) % 3;
+    greeter.cool -= STEP; greeter.talk -= STEP;
+    if (greeter.cool <= 0 && Math.hypot(broom.state.x - greeter.x, broom.state.z - greeter.z) < 13) { greeter.cool = 16; greeter.talk = 3.4; greeter.line = (greeter.line + 1) % STR.greeterPassby.length; wave(); }
+    const t = ui.modal ? null : nearest();
+    ui.setPrompt(!t ? null : t === "greeter" ? STR.prompt.talk : STR.prompt.visit.replace("{name}", t.biz.name));
+    if (t && edges.has("interact")) { if (t === "greeter") { wave(); ui.showAbout(ABOUT); } else enter(t); }
+    if (!ui.modal) { if (edges.has("mount")) { if (walker.on) mount(true); else landing = landing ? 0 : 1e-3; } castFromKeys(); }
+  } else if (state === "room" && !fading) {
+    near = rooms.step(STEP, input);
+    const show = near.screen || near.staff || simT < cardUntil; ui.revealRoom(show);
+    if (near.staff && !spoke) { spoke = true; rooms.greet(); speak(rooms.biz.blurb); }
+    ui.setPrompt(null);
+    if (edges.has("interact") && show && rooms.biz.url) ui.srVisit.click();
+    if (near.door) leave();
+    castFromKeys();
   }
-
   edges.clear();
 }
 
-function render(now, rdt) {
-  // greeter anim + badge bobbing + marker pulse
-  greeter.mixer?.update(rdt);
-  showroom.update(rdt);
-  weather.update(rdt, camera.position, state === "play" || state === "starting");
-  if (weather.name !== lastWeatherName) { lastWeatherName = weather.name; ui.setWeatherIcon(weather.preset.icon); }
-  town.shops.forEach((s, i) => {
-    s.badge.position.y = s.baseY + Math.sin(simT * 2 + i) * 0.3;
-    const k = 1 + Math.sin(simT * 3 + i * 1.3) * 0.1;
-    s.marker.scale.setScalar(s.visited ? 1 : k);
-  });
-  town.cloudMesh.rotation.y += rdt * 0.0045;
-
-  syncCarVisual(car, simT, lastSurface);
-
-  // sun follows the car so shadows stay crisp everywhere
-  sun.position.set(car.state.x + 45, 75, car.state.z + 28);
-  sun.target.position.set(car.state.x, 0, car.state.z);
-  sun.target.updateMatrixWorld();
-
-  // camera
-  if (state === "intro") {
-    const sway = Math.sin(now * 0.0004) * 0.5;
-    camera.position.set(introAnchor.x + sway * 0.4, introAnchor.y + Math.sin(now * 0.0006) * 0.1, introAnchor.z);
-    camera.lookAt(introLook);
-    // speech bubble above the greeter, clamped below the title text on tall screens
-    const v = new THREE.Vector3(greeter.x, 3.2, greeter.z).project(camera);
-    const topEl = document.querySelector(".intro-top");
-    const minY = topEl ? topEl.getBoundingClientRect().bottom + 56 : 0;
-    const by = Math.max((-v.y * 0.5 + 0.5) * innerHeight, minY);
-    ui.setBubble(STR.introLines[bubbleIdx], (v.x * 0.5 + 0.5) * innerWidth, by, v.z < 1);
-  } else if (state === "starting") {
-    startK = Math.min(1, startK + rdt / 1.7);
-    const e = startK < 0.5 ? 4 * startK ** 3 : 1 - Math.pow(-2 * startK + 2, 3) / 2;
-    chaseTargets(camPos, camLook, rdt);
-    camera.position.lerpVectors(introAnchor, camPos, e);
-    const look = new THREE.Vector3().lerpVectors(introLook, camLook, e);
-    camera.lookAt(look);
-    if (startK >= 1) state = "play";
-  } else if (state === "play") {
-    if (camMode === "chase") {
-      chaseTargets(camPos, camLook, rdt);
-      camera.position.lerp(camPos, 1 - Math.exp(-4.6 * rdt));
-      camera.lookAt(camLook);
-    } else {
-      orbitAngle += rdt * 0.32;
-      const s = car.state;
-      camera.position.lerp(new THREE.Vector3(s.x + Math.sin(orbitAngle) * 13.5, 7.6, s.z + Math.cos(orbitAngle) * 13.5), 1 - Math.exp(-5 * rdt));
-      camera.lookAt(s.x, 1.4, s.z);
-    }
-    if (shake > 0) {
-      shake = Math.max(0, shake - rdt * 1.4);
-      camera.position.x += (Math.random() - 0.5) * shake * 0.5;
-      camera.position.y += (Math.random() - 0.5) * shake * 0.4;
-    }
-    // passby bubble
-    if (greeter.passbyTimer > 0) {
-      const v = new THREE.Vector3(greeter.x, 3.2, greeter.z).project(camera);
-      ui.setBubble(STR.greeterPassby, (v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight, v.z < 1);
-    } else if (state === "play") {
-      ui.setBubble("", 0, 0, false);
-    }
-  } else if (state === "showroom") {
-    const t = now * 0.0004;
-    camera.position.set(showroom.camPos.x + Math.sin(t) * 0.22, showroom.camPos.y + Math.sin(t * 0.8) * 0.1, showroom.camPos.z);
-    camera.lookAt(showroom.camLook);
-  }
-
-  // turbo fov kick
-  const targetFov = BASE_FOV + (lastEv.turboActive ? 9 : 0);
-  if (Math.abs(camera.fov - targetFov) > 0.1) {
-    camera.fov += (targetFov - camera.fov) * Math.min(1, 6 * rdt);
-    camera.updateProjectionMatrix();
-  }
-
-  // engine + minimap (cheap, alternating frames)
-  audio.setEngine(state === "play" ? lastInput.throttle : 0, Math.abs(car.state.speed) / CAR.maxSpeedRoad);
-  if ((mmFlip = !mmFlip)) ui.updateMinimap(car.state.x, car.state.z, car.state.heading, town.shops);
-
-  // enter/exit fade + content switch at the opaque midpoint
-  fade += (fadeTarget - fade) * Math.min(1, rdt * 7);
-  fadeEl.style.opacity = fade.toFixed(3);
-  fadeEl.style.pointerEvents = fade > 0.5 ? "auto" : "none";
-  if (state === "entering" && fade > 0.96 && pendingShop) doEnterSwitch();
-  else if (state === "exiting" && fade > 0.96) doExitSwitch();
-
-  composer.render();
+// ---------- outdoor camera ----------
+let camMode = 0, yaw = town.start.heading, reach = 10, steerLook = 0; // chase, far, low
+const MODES = [[9.4, 4.5, 1.7], [15, 9.5, 1.4], [6.4, 2.5, 1.7]], FOOT = [[5.6, 3, 1.95], [9, 4.6, 1.9], [3.8, 2.5, 2.05]], pos = new THREE.Vector3(), look = new THREE.Vector3(), introPos = new THREE.Vector3(), introLook = new THREE.Vector3();
+function blocked(x, z, y) { for (const c of town.colliders) if (c.h && c.h > y - 1.5 && Math.abs(x - c.x) < 14 && Math.abs(z - c.z) < 14 && (c.cam ? Math.hypot(x - c.x, z - c.z) < c.cam + 0.6 : touch(x, z, 0.9, c))) return true; return false; }
+function chase(dt) {
+  const v = broom.view, [D0, H0, L0] = (walker.on ? FOOT : MODES)[camMode];
+  if (!drag) { const e = Math.exp(-(Math.abs(v.speed) > 2 ? 2.4 : 0.25) * dt); lookYaw *= e; if (!walker.on) lookPitch *= e; }
+  let d = v.heading - yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); yaw += snapCam ? d : d * (1 - Math.exp(-4.2 * dt));
+  steerLook += (v.steer * Math.min(1, Math.abs(v.speed) / 12) - steerLook) * (1 - Math.exp(-3 * dt));
+  const a = yaw + lookYaw, sx = Math.sin(a), sz = -Math.cos(a), alt = v.y - 1.2, y = H0 + alt + lookPitch * (walker.on ? 3.4 : 9) - v.vy * 0.1, tall = innerHeight > innerWidth ? 1.25 : 1;
+  let want = (D0 + Math.max(0, v.speed) * 0.09) * tall; // pull in rather than sink into a wall
+  for (let k = 2.5; k <= want; k += 0.75) if (blocked(v.x - sx * k, v.z - sz * k, y)) { want = Math.max(walker.on ? 2.4 : 3.8, k - 0.75); break; }
+  reach += (want - reach) * (snapCam ? 1 : 1 - Math.exp(-(want < reach ? 12 : 2.5) * dt)); snapCam = false;
+  pos.set(v.x - sx * reach, y, v.z - sz * reach);
+  pos.y = Math.max(pos.y, floorAt(pos.x, pos.z) + 1.4);
+  const side = walker.on ? 0.75 : 0; pos.x += Math.cos(a) * side; pos.z += Math.sin(a) * side; // over the wand shoulder
+  look.set(v.x + sx * 4.5 + Math.cos(a) * steerLook * 1.6, L0 + alt + v.vy * 0.12, v.z + sz * 4.5 + Math.sin(a) * steerLook * 1.6); look.x += Math.cos(a) * side; look.z += Math.sin(a) * side;
+}
+function introCam(t) { // slow drift over the rooftops, castle beyond
+  const a = Math.sin(t * 0.06) * 0.42 + 0.1, wide = Math.min(1.5, Math.max(1, 1.35 / camera.aspect));
+  introPos.set(Math.sin(a) * 160 * wide, 40 * wide, Math.cos(a) * 138 * wide); introLook.set(Math.sin(a) * -14, 7, -140);
 }
 
+function render(now, k, dt) {
+  if (state === "room") { snow.value = 0; rooms.render(camera, k, dt); setFov(56, dt); applyCam(camera); picture.draw(rooms.scene, camera); return; }
+  wind.value = now / 1000; poseBroom(broom, k, dt, simT); snow.value = 1; if (walker.on) poseWalker(walker, broom, dt, simT); else if (broom.rider) raiseArm(broom.rider, dt); magic.update(dt, renderer.domElement.height * 0.9); glowScale.value = renderer.domElement.height; const v = broom.view;
+  npcs.update(dt, simT, v.x, v.z, v.y > 4 ? 0 : v.speed); greeter.mixer?.update(dt); weather.update(dt, camera.position, state !== "intro");
+  const ev = town.animate(now / 1000, dt, state === "play" && !ui.modal ? broom.state : null);
+  if (ev) { const s = broom.state, d = Math.hypot(s.x - ev.x, s.z - ev.z) || 1; s.vx = ((s.x - ev.x) / d) * 11; s.vz = ((s.z - ev.z) / d) * 11; audio.bump(); if (!ui.reducedMotion) shake = 0.3; ui.say(STR.hits[ev.kind], 2200); }
+  town.shops.forEach((s, i) => {
+    s.tag.position.y = s.tagY + Math.sin(simT * 1.6 + i) * 0.2; s.marker.scale.setScalar(s.visited ? 1 : 1 + Math.sin(simT * 3 + i) * 0.05); s.marker.material.opacity = s.visited ? 0.45 : 0.95;
+    const near = Math.hypot(v.x - s.doorX, v.z - s.doorZ) < 46; if (near !== s.near) { s.near = near; s.pop ??= { k: 1 }; tween(s.pop, { k: near ? 1.22 : 1, duration: near ? 0.7 : 0.4, ease: near ? "back.out(2.6)" : "power2.out" }); } s.size ??= s.tag.scale.clone(); s.tag.scale.copy(s.size).multiplyScalar(s.pop?.k ?? 1);
+    s.tag.material.opacity = state === "intro" ? (tmp.copy(s.tag.position).project(camera).y > 0.05 ? 1 : 0) : Math.min(1, Math.max(0, (Math.hypot(v.x - s.doorX, v.z - s.doorZ) - 9) / 8)); // fades as you arrive: the shop sign takes over
+  });
+  chase(dt);
+  if (state === "intro" || state === "loading") { introCam(now / 1000); camera.position.copy(introPos); camera.lookAt(introLook); applyCam(camera); aimSunWide(true); }
+  else {
+    aimSunWide(false);
+    if (state === "flying") {
+      const e = flyK; // eased by GSAP in start()
+      pos.lerpVectors(introPos, pos, e); look.lerpVectors(introLook, look, e); pos.y += Math.sin(e * Math.PI) * 9; pos.x += Math.sin(e * Math.PI) * 14; // a swoop, not a straight line
+      if (flyK >= 1) { state = "play"; ui.showHUD(); if (!helped) { helped = true; ui.say(ui.isTouch ? STR.start.touch : STR.start.keys); } }
+    }
+    camera.position.copy(pos); if (shake > 0) { shake = Math.max(0, shake - dt * 1.3); camera.position.y += Math.sin(now * 0.09) * shake * 0.5; } camera.lookAt(look); applyCam(camera);
+    aimSun(v.x + Math.sin(yaw) * 20, v.z - Math.cos(yaw) * 20);
+  }
+  if (state === "play" && greeter.talk > 0) { tmp.set(greeter.x, 3.5, greeter.z).project(camera); ui.setBubble(tmp.z < 1 ? STR.greeterPassby[greeter.line] : null, (tmp.x * 0.5 + 0.5) * innerWidth, (-tmp.y * 0.5 + 0.5) * innerHeight); } else ui.setBubble(null);
+  setFov(state === "intro" ? 42 : 52 + (turboOn ? 9 : 0) + Math.max(0, v.speed) * 0.14, dt); sky.position.copy(camera.position);
+  audio.setWind(state === "play" ? Math.abs(v.speed) / FLY.max : 0); if (state === "play") ui.drawMinimap(v.x, v.z, v.heading);
+  picture.draw(scene, camera);
+}
+function setFov(f0, dt) { const f = f0 + cam.fov, n = camera.fov + (f - camera.fov) * (1 - Math.exp(-(cam.fov ? 14 : 4) * dt)); if (Math.abs(n - camera.fov) > 0.002) { camera.fov = n; camera.updateProjectionMatrix(); } }
+let wide = null; // the title view sees the whole village, driving only needs the street
+function aimSunWide(on) {
+  if (wide !== on) { wide = on; const s = on ? 160 : SHADOW, c = sun.shadow.camera; c.left = c.bottom = -s; c.right = c.top = s; c.updateProjectionMatrix(); }
+  if (on) { sun.target.position.set(0, 0, -10); sun.position.copy(sunDir).multiplyScalar(190); sun.position.z -= 10; sun.target.updateMatrixWorld(); }
+}
+
+// ---------- main loop ----------
+const dev = Qs.has("dev"), devEl = document.getElementById("dev"); if (dev) devEl.style.display = "block";
+let last = performance.now(), acc = 0, frames = 0, ms = 0, slow = 0, fps = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (paused) return;
-  let delta = now - last;
-  last = now;
-  if (delta > 250) delta = 250; // tab jank guard
-  acc += delta;
-  while (acc >= STEP) {
-    update(STEP);
-    acc -= STEP;
-  }
-  render(now, Math.min(delta, 100) / 1000);
-
-  if (dev) {
-    frames++;
-    if (now - fpsAt >= 500) {
-      fps = Math.round((frames * 1000) / (now - fpsAt));
-      frames = 0; fpsAt = now;
-      const ri = renderer.info.render;
-      devEl.textContent = `${fps} fps · ${ri.calls} calls · ${(ri.triangles / 1000).toFixed(0)}k tris`;
-    }
-  }
+  const raw = (now - last) / 1000, dt = Math.min(0.1, Math.max(0, raw)); last = now; acc += dt;
+  while (acc >= STEP) { update(); acc -= STEP; }
+  renderer.info.reset(); render(now, acc / STEP, dt);
+  if (raw > 0.25 || (state !== "play" && state !== "room")) return; // hitches and the title screen don't count
+  frames++; ms += raw;
+  if (ms < 1) return;
+  fps = Math.round(frames / ms); frames = ms = 0; slow = fps < 50 ? slow + 1 : 0;
+  if (slow >= 3 && picture.on) { slow = 0; picture.drop(); resize(); return; } // glow goes first, sharpness second
+  if (slow >= 3 && maxDpr > 1) { slow = 0; maxDpr = Math.max(1, Math.min(maxDpr, devicePixelRatio) - 0.5); resize(); }
+  if (dev) devEl.textContent = `${fps} fps, ${renderer.info.render.calls} calls, ${(renderer.info.render.triangles / 1000) | 0}k tris, dpr ${renderer.getPixelRatio()}`;
 }
+if (dev) window.__game = { scene, camera, broom, town, rooms, renderer, ui, held, edges, greeter, npcs, weather, enter, leave, goTo, teleport, walker, magic, audio, picture, cam, castSpell, mount, loopAt, AREAS, SIGHTS, start, THREE, get state() { return state; }, get fps() { return fps; }, set orbit(v) { lookYaw = v; } };
 
+await renderer.compileAsync(scene, camera); renderer.info.autoReset = false; render(performance.now(), 1, 0); last = performance.now();
+tick(); clearInterval(tipTimer); state = "intro"; settle({ back: 46, up: 24 }, 4.2, "power2.out"); titleIn(ui.intro);
+setTimeout(() => { ld.classList.add("gone"); setTimeout(() => ld.remove(), 750); }, 350);
 requestAnimationFrame(frame);
+loadLocal(scene, town); // your own models, on this computer only
