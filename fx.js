@@ -4,7 +4,6 @@ import * as THREE from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
 const gsap = globalThis.gsap, spring = globalThis.Motion?.animate, calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -50,15 +49,15 @@ export const ui = {
 };
 
 // ---------- picture: glow and grading, desktop only, dropped if the machine struggles ----------
-const GRADE = { uniforms: { tDiffuse: { value: null }, flash: { value: 0 }, tint: { value: new THREE.Color("#ffffff") } }, vertexShader: "varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0., 1.); }",
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float flash; uniform vec3 tint; varying vec2 v;
-    void main(){ vec3 c = texture2D(tDiffuse, v).rgb; float l = dot(c, vec3(.3, .59, .11)); c = mix(c * vec3(.94, .98, 1.07), c * vec3(1.05, 1.01, .94), smoothstep(.2, .8, l)); // cool shadows, warm lights
-      c = mix(c, c * c * (3. - 2. * c), .22); vec2 q = v - .5; float e = dot(q, q); c *= 1. - e * .5; c += tint * flash * (.10 + e * .5); gl_FragColor = vec4(c, 1.); }` };
+// colour grade and spell flash, added to the end of the tone-mapping pass so they cost no pass of their own
+const GRADE = `{ vec3 c = gl_FragColor.rgb; float l = dot(c, vec3(.3, .59, .11)); c = mix(c * vec3(.94, .98, 1.07), c * vec3(1.05, 1.01, .94), smoothstep(.2, .8, l)); // cool shadows, warm lights
+  c = mix(c, c * c * (3. - 2. * c), .22); vec2 q = vUv - .5; float e = dot(q, q); c *= 1. - e * .5; c += tint * flash * (.10 + e * .5); gl_FragColor = vec4(c, 1.); }`;
 export function createPicture(renderer, { on = true } = {}) {
   let composer = null, pass, bloom, grade; const flash = { v: 0 };
   if (on) {
-    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: devicePixelRatio > 1.3 ? 2 : 4 })); pass = new RenderPass(null, null); bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.55, 0.86); grade = new ShaderPass(GRADE);
-    composer.addPass(pass); composer.addPass(bloom); composer.addPass(new OutputPass()); composer.addPass(grade);
+    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 2 })); pass = new RenderPass(null, null); bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.55, 0.86); grade = new OutputPass(); Object.assign(grade.uniforms, { flash: { value: 0 }, tint: { value: new THREE.Color("#ffffff") } });
+    const f = grade.material.fragmentShader, end = f.lastIndexOf("}"); grade.material.fragmentShader = f.slice(0, end).replace("varying vec2 vUv;", "varying vec2 vUv; uniform float flash; uniform vec3 tint;") + GRADE + "}";
+    composer.addPass(pass); composer.addPass(bloom); composer.addPass(grade);
   }
   return {
     get on() { return !!composer; },

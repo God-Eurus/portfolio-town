@@ -25,6 +25,7 @@ const ld = document.getElementById("loading"), ldFill = ld.querySelector(".fill"
 let done = 0, tip = 0; const total = CHARACTERS.length + 3; // people, sky, surfaces, building the world
 const tick = () => { const p = Math.round((++done / total) * 100); ldFill.style.width = p + "%"; ldPct.textContent = p + "%"; ld.setAttribute("aria-valuenow", p); };
 ldTip.textContent = STR.loadingTips[0];
+const gaps = []; { let p = 0; const f = (t) => { if (p) gaps.push(t - p); p = t; if (gaps.length < 90) requestAnimationFrame(f); }; requestAnimationFrame(f); } // how often this browser draws at all: an energy saver allows only 30 a second
 const tipTimer = setInterval(() => { ldTip.textContent = STR.loadingTips[++tip % STR.loadingTips.length]; }, 2800);
 
 // ---------- renderer ----------
@@ -37,7 +38,7 @@ const picture = createPicture(renderer, { on: glowOn });
 // Picture quality: a budget of pixels per frame, so a big sharp screen costs no more than a small one. Lowered while playing if the device can't keep up.
 const LEVELS = [1, 0.7, 0.48, 0.32]; let level = 0;
 function resize() {
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2, Math.max(0.6, Math.sqrt(((coarse ? 1.15e6 : 3.2e6) * LEVELS[level]) / (innerWidth * innerHeight))))); renderer.setSize(innerWidth, innerHeight); picture.size(innerWidth, innerHeight, renderer.getPixelRatio());
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2, Math.max(0.6, Math.sqrt(((coarse ? 1.15e6 : 2.8e6) * LEVELS[level]) / (innerWidth * innerHeight))))); renderer.setSize(innerWidth, innerHeight); picture.size(innerWidth, innerHeight, renderer.getPixelRatio());
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 addEventListener("resize", resize); resize();
@@ -319,7 +320,7 @@ function introCam(t) { // slow drift over the rooftops, castle beyond
 
 let tock = 0;
 function render(now, k, dt) {
-  const redraw = !(++tock % (coarse || level > 1 ? 3 : 2)); // shadows are half the work of a frame and hold still long enough to skip some
+  const redraw = !(++tock % (coarse || level > 1 ? 2 : 1)); // every frame where it can be afforded: a shadow that skips frames stutters behind its owner
   if (state === "room") rooms.room.key.shadow.needsUpdate = redraw || rooms.room.key.shadow.map === null; else sun.shadow.needsUpdate = redraw || state === "loading";
   if (state === "room") { snow.value = 0; if (rooms.room.rustic) picture.glow(0.34, 0.86); else picture.glow(0.1, 1.4); rooms.render(camera, k, dt); setFov(56, dt); applyCam(camera); picture.draw(rooms.scene, camera); return; }
   picture.glow(0.34, 0.86); wind.value = now / 1000; poseBroom(broom, k, dt, simT); snow.value = 1; if (walker.on) poseWalker(walker, broom, dt, simT); else if (broom.rider) raiseArm(broom.rider, dt); magic.update(dt, renderer.domElement.height * 0.9); glowScale.value = renderer.domElement.height; const v = broom.view;
@@ -360,16 +361,17 @@ const dev = Qs.has("dev"), devEl = document.getElementById("dev"); if (dev) devE
 let last = performance.now(), acc = 0, frames = 0, ms = 0, slow = 0, fps = 0, first = 0, settled = false;
 function frame(now) {
   requestAnimationFrame(frame);
-  const raw = (now - last) / 1000, dt = Math.min(0.1, Math.max(0, raw)); last = now; acc += dt;
+  const gap = now - last; if (gap < 9 || (!dev && gap < 30 && !document.hasFocus())) return; // a 120 Hz screen gets an even 60, never a mix of the two; a window you aren't using idles
+  const raw = gap / 1000, dt = Math.min(0.1, Math.max(0, raw)); last = now; acc += dt;
   while (acc >= STEP) { update(); acc -= STEP; }
   renderer.info.reset(); render(now, acc / STEP, dt);
   if (raw > 0.25 || (state !== "play" && state !== "room")) return; // hitches and the title screen don't count
   frames++; ms += raw;
   if (ms < 1) return;
-  fps = Math.round(frames / ms); frames = ms = 0; slow = fps < 50 ? slow + 1 : 0;
+  fps = Math.round(frames / ms); frames = ms = 0; slow = fps < goal * 0.83 && document.hasFocus() ? slow + 1 : 0;
   if (slow >= 2 && !settled) {
     slow = 0; first ||= fps;
-    if (level === 2 && fps < first * 1.1) { level = 0; settled = true; } // fewer pixels didn't help (a battery saver's 30 fps, say): keep the sharp picture
+    if (level === LEVELS.length - 1 && fps < first * 1.1) { level = 0; settled = true; } // fewer pixels didn't help (a battery saver's 30 fps, say): keep the sharp picture
     else if (level < LEVELS.length - 1) { level++; if (level === 2 && picture.on) { picture.drop(); } } else settled = true;
     resize();
   }
@@ -377,7 +379,9 @@ function frame(now) {
 }
 if (dev) window.__game = { scene, camera, broom, town, rooms, renderer, ui, held, edges, greeter, npcs, weather, enter, leave, goTo, teleport, walker, magic, audio, picture, cam, castSpell, mount, loopAt, AREAS, SIGHTS, start, THREE, get state() { return state; }, get fps() { return fps; }, set orbit(v) { lookYaw = v; } };
 
+gaps.sort((a, b) => a - b); const goal = gaps[gaps.length >> 3] > 28 ? 30 : 60;
 await picture.compile(scene, camera); renderer.info.autoReset = false;
+{ const skip = []; scene.traverse((o) => { if (o.frustumCulled) { skip.push(o); o.frustumCulled = false; } }); render(performance.now(), 1, 0); for (const o of skip) o.frustumCulled = true; } // send the whole town to the graphics chip now, not piece by piece as it comes into view
 { rooms.enter(town.shops[0].biz); state = "room"; rooms.render(camera, 1, 0, true); await picture.compile(rooms.scene, camera); render(performance.now(), 1, 0); state = "loading"; audio.init(); } // the first room and the sound get ready behind the loading screen, not mid-game render(performance.now(), 1, 0); last = performance.now();
 tick(); clearInterval(tipTimer); state = "intro"; settle({ back: 46, up: 24 }, 4.2, "power2.out"); titleIn(ui.intro);
 setTimeout(() => { ld.classList.add("gone"); setTimeout(() => ld.remove(), 750); }, 350);
