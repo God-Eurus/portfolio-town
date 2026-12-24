@@ -107,9 +107,9 @@ export function poseBroom(b, k, dt, t) {
 function stream(c, go, t, dt) { const w = c?.obj.userData.lean; if (!w) return; const want = 0.02 + go * 0.62 + Math.sin(t * (2 + go * 5)) * (0.03 + go * 0.035); w.rotation.x += (want - w.rotation.x) * Math.min(1, dt * 5); w.rotation.z = Math.sin(t * 1.7) * 0.03; }
 
 // other people out flying: the same riders and brooms as yours, each on a lazy circuit
-export function buildFlyers(scene, gltf, { castle, course }) {
-  if (!gltf) return () => {};
-  const all = ["#34506e", "#3f5f4c", "#6a5132", "#574468"].map((tint, i) => { const shell = broomShell(), c = seat(shell, gltf, { tint, hood: i % 2 === 1 }), tilt = new THREE.Group(), g = new THREE.Group(); shell.traverse((o) => { if (o.isMesh) o.castShadow = false; }); tilt.add(shell); g.add(tilt); scene.add(g); c.mixer.update(i * 0.7); return { g, tilt, c, i, roll: 0 }; });
+export function buildFlyers(scene, people, { castle, course }) {
+  if (!people[0]) return () => {};
+  const all = ["#34506e", "#3f5f4c", "#6a5132", "#574468"].map((tint, i) => { const shell = broomShell(), c = seat(shell, people[i % people.length], { tint, hood: i > 1 }), tilt = new THREE.Group(), g = new THREE.Group(); shell.traverse((o) => { if (o.isMesh) o.castShadow = false; }); tilt.add(shell); g.add(tilt); scene.add(g); c.mixer.update(i * 0.7); return { g, tilt, c, i, roll: 0 }; });
   const P = new THREE.Vector3(), Q = new THREE.Vector3(), where = (i, a, v) => { const [cx, cz, rx, rz, y] = i < 2 ? [castle.x, castle.z, 74, 52, 27] : [course.x, course.z, 33, 25, 13]; return v.set(cx + Math.sin(a) * rx + Math.sin(a * 2 + i) * 8, y + i * 2.5 + Math.sin(a * 3) * 3.2, cz + Math.cos(a) * rz); };
   return (t, dt, eye) => { for (const f of all) {
     const speed = f.i < 2 ? 0.15 : 0.3, a = t * (speed + f.i * 0.012) + f.i * 2.4; where(f.i, a, P); f.g.position.copy(P); f.g.visible = P.distanceTo(eye) < 240; if (!f.g.visible) continue;

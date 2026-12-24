@@ -1,4 +1,4 @@
-// Townspeople: one realistic figure (Microsoft Rocketbox, MIT) dressed in our own wool
+// Townspeople: a woman and a man (Microsoft Rocketbox, MIT) dressed in our own wool
 // cloaks. Only a breathing idle ships with it; every other motion is written here.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -6,20 +6,21 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { canvasTex, mute } from "./geo.js";
 
 const DIR = "./assets/real/", TALL = 2.72; // height at scale 1, in town units
-export const CHARACTERS = ["person"];
-const mats = {};
+export const CHARACTERS = ["woman", "man"];
+const FILES = { woman: ["person.glb", ""], man: ["man.glb", "man_"] }; // model, and the prefix of its pictures
 
-export async function loadCharacters(onTick) {
-  const TL = new THREE.TextureLoader(), tex = async (n, srgb) => { const t = await TL.loadAsync(DIR + n); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
-  try {
-    const [g, bd, bn, hd, hn, hair] = await Promise.all([new GLTFLoader().loadAsync(DIR + "person.glb"), tex("body_d.jpg", true), tex("body_n.jpg"), tex("head_d.jpg", true), tex("head_n.jpg"), tex("hair.png", true)]);
-    Object.assign(mats, { body: new THREE.MeshStandardMaterial({ map: bd, normalMap: bn, roughness: 0.9, envMapIntensity: 0.4 }), head: new THREE.MeshStandardMaterial({ map: hd, normalMap: hn, roughness: 0.62, envMapIntensity: 0.4 }), opacity: new THREE.MeshStandardMaterial({ map: hair, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7, envMapIntensity: 0.35 }) });
-    // the export is split into 14 pieces: join them so a person costs three draw calls
-    const parts = {}, meshes = []; g.scene.traverse((o) => { if (o.isSkinnedMesh) meshes.push(o); }); for (const m of meshes) (parts[Object.keys(mats).find((k) => m.material.name.includes(k))] ??= []).push(m);
-    for (const k in parts) { const [first, ...rest] = parts[k]; if (rest.length) first.geometry = mergeGeometries(parts[k].map((m) => m.geometry.index ? m.geometry.toNonIndexed() : m.geometry)); first.material = mats[k]; first.name = k; rest.forEach((m) => m.removeFromParent()); }
-    g.scene.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(g.scene); g.fit = TALL / (b.max.y - b.min.y); g.animations = [g.animations[0], ...motions(g)];
-    return { Mage: g, Rogue: g, Knight: g };
-  } catch { return {}; /* callers cope with a quiet town */ } finally { onTick?.(); }
+async function loadPerson(who) {
+  const [model, pre] = FILES[who], TL = new THREE.TextureLoader(), tex = async (n, srgb) => { const t = await TL.loadAsync(DIR + pre + n); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  const [g, bd, bn, hd, hn, hair] = await Promise.all([new GLTFLoader().loadAsync(DIR + model), tex("body_d.jpg", true), tex("body_n.jpg"), tex("head_d.jpg", true), tex("head_n.jpg"), tex("hair.png", true)]);
+  const mats = { body: new THREE.MeshStandardMaterial({ map: bd, normalMap: bn, roughness: 0.9, envMapIntensity: 0.4 }), head: new THREE.MeshStandardMaterial({ map: hd, normalMap: hn, roughness: 0.62, envMapIntensity: 0.4 }), opacity: new THREE.MeshStandardMaterial({ map: hair, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7, envMapIntensity: 0.35 }) };
+  // the export is split into many pieces: join them so a person costs three draw calls
+  const parts = {}, meshes = []; g.scene.traverse((o) => { if (o.isSkinnedMesh) meshes.push(o); }); for (const m of meshes) (parts[Object.keys(mats).find((k) => m.material.name.includes(k))] ??= []).push(m);
+  for (const k in parts) { const [first, ...rest] = parts[k]; if (rest.length) first.geometry = mergeGeometries(parts[k].map((m) => m.geometry.index ? m.geometry.toNonIndexed() : m.geometry)); first.material = mats[k]; first.name = k; rest.forEach((m) => m.removeFromParent()); }
+  g.scene.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(g.scene); g.fit = (TALL * (who === "man" ? 1.05 : 1)) / (b.max.y - b.min.y); g.girth = who === "man" ? 1.2 : 1; g.animations = [g.animations[0], ...motions(g)]; return g;
+}
+export async function loadCharacters(onTick) { // whoever arrives, arrives: callers cope with a quiet town
+  const [woman, man] = await Promise.all(CHARACTERS.map((who) => loadPerson(who).catch(() => null).finally(() => onTick?.())));
+  const a = woman ?? man, b = man ?? woman; return a ? { Mage: a, Rogue: b, Knight: b } : {};
 }
 
 // ---------- motions, as turns of each joint about the body's own axes ----------
@@ -78,7 +79,7 @@ export function makeCharacter(gltf, { scale = 1, tint = "#5a3040", plain = false
   const obj = new THREE.Group(), body = cloneSkinned(gltf.scene); body.scale.multiplyScalar(gltf.fit); obj.add(body); obj.scale.setScalar(scale);
   body.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; if (plain && o.name === "body") { o.material = o.material.clone(); o.material.color.set(tint).lerp(new THREE.Color("#ffffff"), 0.3); } } });
   if (!plain) {
-    const c = cloth(mute("#" + new THREE.Color(tint).getHexString(), 0.6)), wear = new THREE.Group(); wear.scale.setScalar(TALL / 1.7);
+    const c = cloth(mute("#" + new THREE.Color(tint).getHexString(), 0.6)), wear = new THREE.Group(); { const k = TALL / 1.7, w = cut === "ride" ? 1 + (gltf.girth - 1) / 2 : gltf.girth ?? 1; wear.scale.set(k * w, k, k * w); } // broader shoulders need a fuller cut
     for (const n of [cut, hood ? "hood" : "collar", "pin"]) { const m = new THREE.Mesh((shapes[n] ??= CUT[n]()), n === "pin" ? brass : c); if (cut === "ride" && n !== "ride") m.position.set(0, -1.44, 0); m.castShadow = n !== "pin"; m.receiveShadow = true; wear.add(m); }
     if (cut === "ride") { // follows the spine as the rider leans
       const sp = body.getObjectByName("Bip01_Spine1"); body.updateMatrixWorld(true); obj.updateMatrixWorld(true); obj.add(wear); obj.userData.lean = wear; if (sp) wear.position.set(0, (1.42 * TALL) / 1.7, 0.42);

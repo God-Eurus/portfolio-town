@@ -103,7 +103,7 @@ Append `?dev=1` to the URL for an FPS overlay and a `window.__game` debug handle
 ## How the realistic look works
 
 - `geo.js` gives every shape one of eight photographed surfaces (`surf_d.jpg`, `surf_n.jpg`) in a single material, so texture adds almost no draw calls. Pass `{ m: "stone" }` to choose one, `{ dry: true }` to keep snow off.
-- `trees.js` draws the firs and bare trees. `characters.js` dresses one realistic figure and generates its walking, waving and riding motions.
+- `trees.js` draws the firs and bare trees. `characters.js` dresses two realistic people and generates their walking, waving and riding motions.
 - `assets/real/` holds the photographed files, with sources and licences in its `CREDITS.md`.
 - `street.html` / `street.js` is the earlier look test. The town does not load it, and `assets/adventurers/` is no longer used.
 

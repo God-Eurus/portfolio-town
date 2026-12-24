@@ -80,7 +80,7 @@ async function skyLight() { // a small HDR dusk lights every surface
 const [chars, env] = await Promise.all([loadCharacters(tick), skyLight().finally(tick), loadSurfaces().finally(tick)]); scene.environment = env; chars.env = env;
 await new Promise((r) => setTimeout(r, 30)); // let the bar paint before the heavy step
 const town = buildTown(scene, rng); wandGlow(town.glowTex); const broom = buildBroom(town.start, chars.Mage); scene.add(broom.group);
-const flyers = buildFlyers(scene, chars.Mage, { castle: { x: 10, z: -205 }, course: AREAS.pitch });
+const flyers = buildFlyers(scene, [chars.Mage, chars.Rogue], { castle: { x: 10, z: -205 }, course: AREAS.pitch });
 const walker = buildWalker(chars.Mage); if (walker.obj) scene.add(walker.obj);
 const magic = createMagic(scene, { glowTex: town.glowTex, solids: () => town.colliders, onLand: (id, p) => { npcs.honkAt(p.x, p.z); if (id === "ember") town.scatter(p.x, p.z); } });
 const npcs = buildNPCs(scene, rng, town.npcPaths, WORLD.npcCount, chars), rooms = (chars.glowTex = town.glowTex, new Rooms(chars, town.glowTex));
@@ -192,13 +192,13 @@ function enter(shop) {
   broom.state.vx = broom.state.vy = broom.state.vz = 0; ui.setPrompt(null); ui.setBubble(null);
   approach(() => fadeThrough(() => {
     settle({ back: 3.2, up: 1.3, fov: 10 }, 1.7); ui.setBubble(null); ui.toast.classList.add("off"); greeter.talk = 0; // nothing from the street follows you in
-    rooms.enter(shop.biz); state = "room"; cardUntil = 0; spoke = false; near = {}; ui.showRoom(shop.biz); rooms.render(camera, 1, 0, true); audio.ding();
+    rooms.enter(shop.biz); state = "room"; cardUntil = 0; spoke = false; near = {}; ui.showRoom(shop.biz); setTimeout(() => state === "room" && ui.arrive(shop.biz.name, shop.biz.tagline, STR.arrive.shop, 3400), 700); rooms.render(camera, 1, 0, true); audio.ding();
     if (!shop.visited) { shop.visited = true; ui.setProgress(town.shops); if (!turbo && town.shops.every((s) => s.visited)) party = true; save(); }
   }));
 }
 function leave() {
   if (state !== "room" || fading) return;
-  stopSpeak(); fadeThrough(() => { state = "play"; ui.hideRoom(); ui.setPrompt(null); snapCam = true; settle({ back: -4, up: -0.6, fov: -8 }, 1.5); if (party) { party = false; celebrate(); } });
+  stopSpeak(); fadeThrough(() => { state = "play"; ui.banner.classList.add("off"); ui.hideRoom(); ui.setPrompt(null); snapCam = true; settle({ back: -4, up: -0.6, fov: -8 }, 1.5); if (party) { party = false; celebrate(); } });
 }
 function celebrate() { turbo = true; save(); audio.fireworks(); ui.confetti(140); ui.unlockTurbo(); ui.showComplete(ABOUT.links[1]?.url || ABOUT.links[0].url); }
 function speak(text) { if (muted || !window.speechSynthesis) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.03; u.volume = 0.9; speechSynthesis.speak(u); }
@@ -224,7 +224,7 @@ function castSpell(id) {
   aim.set(Math.sin(a), walker.on ? 0.14 - lookPitch * 0.8 : -0.05 - lookPitch * 0.6, -Math.cos(a)).normalize(); let to = null;
   if (id === "gale") { if (walker.on) { walker.vy = 17; walker.grounded = false; } else { s.vx += Math.sin(s.heading) * 14; s.vz -= Math.cos(s.heading) * 14; } npcs.honkAt(s.x, s.z); }
   if (id === "ember") town.scatter(s.x, s.z);
-  if (id === "way") { const q = nextShop(); to = q ? { x: q.doorX, z: q.doorZ } : { x: 0, z: -283 }; ui.say(q ? q.biz.name : STR.allSeen, 2600); }
+  if (id === "way") { const q = nextShop(); to = q ? { x: q.doorX, z: q.doorZ } : { x: 0, z: -283 }; ui.say(q ? STR.arrive.way.replace("{name}", q.biz.name) : STR.allSeen, 3000); }
   magic.cast(id, tipAt, aim, to); if (Math.hypot(s.x - greeter.x, s.z - greeter.z) < 20) wave();
 }
 function nearest() {
@@ -239,7 +239,7 @@ const PLACES = { ...AREAS, ...SIGHTS }; let place = "station", ringT = 0;
 function explore() {
   const { x, y, z } = broom.state; let here = null;
   for (const k in PLACES) if (Math.hypot(x - PLACES[k].x, z - PLACES[k].z) < PLACES[k].r) here = k;
-  if (state === "play" && here && here !== place) { place = here; ui.say(PLACES[here].name + (here === "pitch" ? ". " + STR.rings.hint : "")); }
+  if (state === "play" && here && here !== place) { place = here; const [, title, sub] = PLACES[here].name.match(/^(.*?)(?:[.,:]\s+(.*))?$/); ui.arrive(title, here === "pitch" ? STR.rings.hint : sub ? sub[0].toUpperCase() + sub.slice(1) : ""); } // "Name. A line about it" becomes a title and a subtitle
   if (state === "play" && !fading && y < 7) for (const g of town.gates) if (Math.hypot(x - g.x, z - g.z) < 1.7) { audio.whoosh(); fadeThrough(() => { teleport(broom, g.to.x, g.to.z, g.to.h); lookYaw = 0; snapCam = true; settle({ back: -5, fov: 34, roll: 0.35 }, 1.6, "expo.out"); }); }
   const lit = town.rings.filter((r) => r.lit).length; if (lit) ringT += STEP;
   for (const r of town.rings) if (!r.lit && Math.hypot(x - r.x, y - r.y, z - r.z) < 3) {
@@ -311,8 +311,8 @@ function introCam(t) { // slow drift over the rooftops, castle beyond
 }
 
 function render(now, k, dt) {
-  if (state === "room") { snow.value = 0; rooms.render(camera, k, dt); setFov(56, dt); applyCam(camera); picture.draw(rooms.scene, camera); return; }
-  wind.value = now / 1000; poseBroom(broom, k, dt, simT); snow.value = 1; if (walker.on) poseWalker(walker, broom, dt, simT); else if (broom.rider) raiseArm(broom.rider, dt); magic.update(dt, renderer.domElement.height * 0.9); glowScale.value = renderer.domElement.height; const v = broom.view;
+  if (state === "room") { snow.value = 0; if (rooms.room.rustic) picture.glow(0.34, 0.86); else picture.glow(0.1, 1.4); rooms.render(camera, k, dt); setFov(56, dt); applyCam(camera); picture.draw(rooms.scene, camera); return; }
+  picture.glow(0.34, 0.86); wind.value = now / 1000; poseBroom(broom, k, dt, simT); snow.value = 1; if (walker.on) poseWalker(walker, broom, dt, simT); else if (broom.rider) raiseArm(broom.rider, dt); magic.update(dt, renderer.domElement.height * 0.9); glowScale.value = renderer.domElement.height; const v = broom.view;
   npcs.update(dt, simT, v.x, v.z, v.y > 4 ? 0 : v.speed); greeter.mixer?.update(dt); weather.update(dt, camera.position, state !== "intro");
   flyers(simT, dt, camera.position); const ev = town.animate(now / 1000, dt, state === "play" && !ui.modal ? broom.state : null);
   if (ev) { const s = broom.state, d = Math.hypot(s.x - ev.x, s.z - ev.z) || 1; s.vx = ((s.x - ev.x) / d) * 11; s.vz = ((s.z - ev.z) / d) * 11; audio.bump(); if (!ui.reducedMotion) shake = 0.3; ui.say(STR.hits[ev.kind], 2200); }
@@ -328,7 +328,7 @@ function render(now, k, dt) {
     if (state === "flying") {
       const e = flyK; // eased by GSAP in start()
       pos.lerpVectors(introPos, pos, e); look.lerpVectors(introLook, look, e); pos.y += Math.sin(e * Math.PI) * 9; pos.x += Math.sin(e * Math.PI) * 14; // a swoop, not a straight line
-      if (flyK >= 1) { state = "play"; ui.showHUD(); if (!helped) { helped = true; ui.say(ui.isTouch ? STR.start.touch : STR.start.keys); } }
+      if (flyK >= 1) { state = "play"; ui.showHUD(); if (!helped) { helped = true; ui.arrive(STR.start.title, ui.isTouch ? STR.start.touch : STR.start.keys, "", 7500); } }
     }
     camera.position.copy(pos); if (shake > 0) { shake = Math.max(0, shake - dt * 1.3); camera.position.y += Math.sin(now * 0.09) * shake * 0.5; } camera.lookAt(look); applyCam(camera);
     aimSun(v.x + Math.sin(yaw) * 20, v.z - Math.cos(yaw) * 20);

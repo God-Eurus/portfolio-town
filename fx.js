@@ -39,6 +39,7 @@ const go = (el, frames, o = S) => { if (!calm && spring && el) spring(el, frames
 export const ui = {
   prompt: (el) => go(el, { x: ["-50%", "-50%"], y: [18, 0], scale: [0.92, 1] }),
   toast: (el) => go(el, { x: ["-50%", "-50%"], y: [-14, 0], scale: [0.96, 1] }, SOFT),
+  banner: (el) => { const [eye, title, rule, sub] = el.children; go(eye, { opacity: [0, 1], y: [10, 0] }, SOFT); go(title, { opacity: [0, 1], y: [26, 0], filter: ["blur(8px)", "blur(0px)"] }, { duration: 0.7, ease: [0.2, 0.8, 0.2, 1] }); go(rule, { scaleX: [0, 1] }, { duration: 0.8, delay: 0.15, ease: [0.2, 0.8, 0.2, 1] }); go(sub, { opacity: [0, 1], y: [10, 0] }, { ...SOFT, delay: 0.28 }); },
   card: (el) => { go(el, { y: [34, 0], scale: [0.96, 1] }, SOFT); [...el.children].forEach((c, i) => go(c, { opacity: [0, 1], y: [12, 0] }, { ...SOFT, delay: 0.06 + i * 0.05 })); },
   sheet: (el) => { go(el, { opacity: [0, 1], y: [30, 0], scale: [0.96, 1] }, SOFT); [...el.querySelectorAll(":scope > .proj, :scope > .row")].slice(0, 12).forEach((c, i) => go(c, { opacity: [0, 1], x: [-14, 0] }, { ...SOFT, delay: 0.05 + i * 0.03 })); },
   hud: (els) => els.forEach((el, i) => go(el, { opacity: [0, 1], y: [i ? -14 : -14, 0] }, { ...SOFT, delay: i * 0.07 })),
@@ -64,6 +65,7 @@ export function createPicture(renderer, { on = true } = {}) {
     size(w, h, dpr) { composer?.setPixelRatio(dpr); composer?.setSize(w, h); bloom?.setSize((w * dpr) / 2, (h * dpr) / 2); }, // glow at half size: softer and four times cheaper
     draw(scene, camera) { if (!composer) return renderer.render(scene, camera); pass.scene = scene; pass.camera = camera; grade.uniforms.flash.value = flash.v; composer.render(); },
     flash(color, k = 0.5) { if (!composer || calm || !gsap) return; grade.uniforms.tint.value.set(color); gsap.killTweensOf(flash); flash.v = k; gsap.to(flash, { v: 0, duration: 0.55, ease: "power2.out" }); },
+    glow(strength, from) { if (bloom) { bloom.strength = strength; bloom.threshold = from; } }, // pale rooms want far less than a snowy dusk
     drop() { composer?.dispose(); composer = null; },
   };
 }

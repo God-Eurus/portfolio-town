@@ -42,7 +42,7 @@ export function buildNPCs(scene, rng, rawPaths, count, chars = {}) {
   const paths = rawPaths.map((p) => ({ ...pathLengths(p), y: Math.hypot(...p[0]) > 60 || Math.hypot(...p[0]) < 10 ? 0.05 : 0.16 })); // pavement is a step up
   const npcs = [];
   const group = new THREE.Group();
-  const kinds = ["Rogue", "Knight", "Mage"].filter((k) => chars[k]);
+  const kinds = ["Rogue", "Mage"].filter((k) => chars[k]);
 
   for (let i = 0; i < count; i++) {
     if (!kinds.length) break; // models failed to load: a quiet town is still a town

@@ -34,9 +34,9 @@ export class Pile {
     return out;
   }
 }
-// ---------- surfaces: every lit shape samples one of eight photographed materials ----------
-export const K = { stone: 0, plaster: 1, wood: 2, slate: 3, cobble: 4, snow: 5, bark: 6, plain: 7 };
-const TILE = [3.4, 4, 1.5, 4.4, 3.2, 5, 1.3, 2.5]; // units covered by one repeat
+// ---------- surfaces: every lit shape samples one of nine materials ----------
+export const K = { stone: 0, plaster: 1, wood: 2, slate: 3, cobble: 4, snow: 5, bark: 6, plain: 7, oak: 8 };
+const TILE = [3.4, 4, 1.5, 4.4, 3.2, 5, 1.3, 2.5, 2.4]; // units covered by one repeat
 const maps = { d: { value: null }, n: { value: null } };
 export const snow = { value: 1 }; // 1 outdoors, 0 in rooms
 export async function loadSurfaces() {
@@ -112,7 +112,7 @@ function paneTex() { // four rooms seen through old glass, painted small so they
 }
 // which surface a colour most likely is, when the caller does not say
 const kinds = new Map(), hsl = {}, MASONRY = new Set(["#8b8592", "#756f80", "#5f596a", "#8b8782", "#726e6b"]);
-export const indoor = { on: false }; // while furnishing a room: calmer colours, and grey no longer means masonry
+export const indoor = { on: false, fine: false }; // while furnishing a room: calmer colours, and grey no longer means masonry
 const tones = new Map(); function tone(c) { let t = tones.get(c); if (!t) { new THREE.Color(c).getHSL(hsl, THREE.SRGBColorSpace); t = "#" + new THREE.Color().setHSL(hsl.h, hsl.s * (hsl.s > 0.35 ? 0.62 : 0.85), hsl.l * 0.93, THREE.SRGBColorSpace).getHexString(); tones.set(c, t); } return t; }
 function guess(c) {
   const key = indoor.on ? c + "i" : c; let k = kinds.get(key); if (k !== undefined) return k; new THREE.Color(c).getHSL(hsl, THREE.SRGBColorSpace); const { h, s, l } = hsl;
@@ -125,7 +125,7 @@ function surfaceUV(g, geo, kind, o) { // unit-true texture coordinates; wood gra
   for (let i = 0; i < p.count; i++) {
     const X = Math.abs(n.getX(i)), Y = Math.abs(n.getY(i)), Z = Math.abs(n.getZ(i)); let a, b;
     if (round && Y < 0.93) { a = own.getX(i) * turns; b = (own.getY(i) * q.height) / t; }
-    else { const f = Y >= X && Y >= Z ? 1 : X > Z ? 0 : 2; a = (f === 0 ? p.getZ(i) : p.getX(i)) / t + jx; b = (f === 1 ? p.getZ(i) : p.getY(i)) / t + jy; if (kind === K.wood && ((long === 0 && f !== 0) || (long === 2 && f === 0))) [a, b] = [b, a]; }
+    else { const f = Y >= X && Y >= Z ? 1 : X > Z ? 0 : 2; a = (f === 0 ? p.getZ(i) : p.getX(i)) / t + jx; b = (f === 1 ? p.getZ(i) : p.getY(i)) / t + jy; if ((kind === K.wood || kind === K.oak) && ((long === 0 && f !== 0) || (long === 2 && f === 0))) [a, b] = [b, a]; }
     out[i * 3] = a; out[i * 3 + 1] = b; out[i * 3 + 2] = kind;
   }
   if (o.uv) for (let i = 0; i < p.count; i++) { out[i * 3] = own.getX(i) * o.uv[0]; out[i * 3 + 1] = own.getY(i) * o.uv[1]; }
@@ -143,7 +143,7 @@ class Frame {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
     if (!g.attributes.normal) g.computeVertexNormals(); g.computeBoundingBox();
     if (o.glow) { const N = g.attributes.position.count, a = new Float32Array(N * 3).fill(-1), u = g.attributes.uv; if (o.pane !== undefined) for (let i = 0; i < N; i++) { a[i * 3] = u.getX(i); a[i * 3 + 1] = u.getY(i); a[i * 3 + 2] = o.pane; } g.setAttribute("uvk", new THREE.BufferAttribute(a, 3)); }
-    else surfaceUV(g, geo, o.m ? K[o.m] : guess(color), o);
+    else { let k = o.m ? K[o.m] : guess(color); if (indoor.on && indoor.fine && k === K.wood) k = K.oak; surfaceUV(g, geo, k, o); } // smart rooms get joiner's oak, not barn timber
     if (o.dry) { const a = g.attributes.uvk; for (let i = 0; i < a.count; i++) a.setZ(i, a.getZ(i) + 0.5); }
     for (const k of Object.keys(g.attributes)) if (k !== "position" && k !== "normal" && k !== "uvk") g.deleteAttribute(k);
     const { min, max } = g.boundingBox, pos = g.attributes.position, n = pos.count, h = max.y - min.y || 1;

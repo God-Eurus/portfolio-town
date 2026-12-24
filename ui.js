@@ -79,7 +79,8 @@ export class UI {
     this.minimap = el("canvas", "", this.mapBtn);
     this.bar = el("div", "spells off", this.root); this.spellBtns = {};
     Object.entries(STR.spells).forEach(([id, [name, what]], i) => { const b = this._btn("spell", this.bar, id, `${name}: ${what}`); if (!this.isTouch) el("i", "", b, String(i + 1)); b.addEventListener("click", () => this.onSpell?.(id)); this.spellBtns[id] = b; });
-    this.toast = el("div", "toast off", this.root);
+    this.toast = el("div", "toast off", this.root); this.toast.setAttribute("role", "status");
+    this.banner = el("div", "banner off", document.body); this.banner.setAttribute("role", "status"); this.bnEye = el("span", "eye", this.banner); this.bnTitle = el("strong", "", this.banner); el("i", "rule", this.banner); this.bnSub = el("span", "sub", this.banner);
     this.prompt = el("button", "prompt off", this.root);
     this.bubble = el("div", "bubble off", document.body);
   }
@@ -91,8 +92,11 @@ export class UI {
     const now = shops.filter((s) => s.visited).length; if (this._n !== undefined && now > this._n) shops.forEach((s, i) => { if (s.visited) fx.pop(this.dots.children[i]); }); this._n = now;
     this.dots.title = `${shops.filter((s) => s.visited).length} of ${shops.length} visited`;
   }
-  say(text, ms = 4200) { if (this.toast.textContent !== text || this.toast.classList.contains("off")) fx.toast(this.toast); this.toast.textContent = text; this.toast.classList.remove("off"); clearTimeout(this._t); this._t = setTimeout(() => this.toast.classList.add("off"), ms); }
+  say(text, ms = 4200) { if (this.toast.textContent !== text || this.toast.classList.contains("off")) fx.toast(this.toast); this.toast.replaceChildren(); el("span", "", this.toast, text); this.toast.classList.remove("off"); clearTimeout(this._t); this._t = setTimeout(() => this.toast.classList.add("off"), ms); }
   setTheme(on) { this.themeBtn.classList.toggle("on", on); const t = on ? STR.a11y.themeOff : STR.a11y.theme; this.themeBtn.title = t; this.themeBtn.setAttribute("aria-label", t); this.themeBtn.setAttribute("aria-pressed", on); }
+  arrive(title, sub = "", eye = "", ms = 4600) { // the big lettering when you reach somewhere
+    this.bnEye.textContent = eye; this.bnTitle.textContent = title; this.bnSub.textContent = sub; this.banner.classList.toggle("bare", !sub); this.banner.classList.remove("off"); this.toast.classList.add("off"); fx.banner(this.banner); clearTimeout(this._b); this._b = setTimeout(() => this.banner.classList.add("off"), ms);
+  }
   setMuteIcon(m) { this.muteBtn.innerHTML = icon(m ? "mute" : "sound"); }
   setWeatherIcon(n) { this.weatherBtn.innerHTML = icon(n); }
   setPrompt(text) {
@@ -104,7 +108,8 @@ export class UI {
   }
   setBubble(text, x, y) {
     this.bubble.classList.toggle("off", !text); if (!text) return;
-    if (this.bubble.textContent !== text) this.bubble.textContent = text;
+    if (this._said !== text) { this._said = text; this.bubble.replaceChildren(); el("b", "", this.bubble, STR.greeterName); el("span", "", this.bubble, text); }
+    const half = this.bubble.offsetWidth / 2 + 12; x = Math.max(half, Math.min(innerWidth - half, x)); y = Math.max(this.bubble.offsetHeight + 70, y); // stay on screen
     this.bubble.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`;
   }
 
@@ -184,14 +189,14 @@ export class UI {
     this.srBack = el("button", "pill", r); this.srBack.innerHTML = icon("back") + `<span>${STR.showroom.back}</span>`;
     this.srHint = el("div", "room-hint", r, this.isTouch ? STR.showroom.hintTouch : STR.showroom.hint);
     const c = (this.srCard = el("article", "room-card off", r));
-    this.srName = el("h2", "", c); this.srTag = el("p", "tag", c); this.srText = el("p", "blurb", c); this.srTech = el("div", "chips", c);
+    this.srEye = el("span", "eye", c); this.srName = el("h2", "", c); this.srTag = el("p", "tag", c); this.srText = el("p", "blurb", c); this.srTech = el("div", "chips", c);
     this.srVisit = el("a", "btn", c);
   }
   showRoom(b) {
     this.srName.textContent = b.name; this.srTag.textContent = b.tagline; this.srText.textContent = b.blurb;
     this.srTech.replaceChildren(...(b.tech || []).map((t) => el("span", "", null, t)));
     this._link(this.srVisit, b); this.room.style.setProperty("--accent", b.accent);
-    this.srCard.classList.add("off"); this.srHint.classList.remove("off"); clearTimeout(this._h); this._h = setTimeout(() => this.srHint.classList.add("off"), 6000); this.room.classList.remove("off"); this.hud.classList.add("off");
+    this.srEye.textContent = b.url ? STR.card.eye : ""; this.srCard.classList.add("off"); this.srHint.classList.remove("off"); clearTimeout(this._h); this._h = setTimeout(() => this.srHint.classList.add("off"), 6000); this.room.classList.remove("off"); this.hud.classList.add("off");
     document.body.classList.add("indoors");
   }
   _link(a, b) {
@@ -204,7 +209,7 @@ export class UI {
   // ---------- dialogs ----------
   _dialog(cls) {
     const w = el("div", "modal hidden", document.body), c = el("div", "sheet " + cls, w); c.setAttribute("role", "dialog"); c.setAttribute("aria-modal", "true");
-    const x = this._btn("round x", c, "close", "Close"); x.addEventListener("click", () => this.close()); w.addEventListener("click", (e) => { if (e.target === w && performance.now() - this._at > 450) this.close(); }); // the tap that opened it must not close it
+    const x = this._btn("round x", c, "close", "Close"); x.addEventListener("click", () => this.close()); let began = false; w.addEventListener("pointerdown", (e) => { began = e.target === w; }); w.addEventListener("click", (e) => { if (e.target === w && began) this.close(); began = false; }); // only a tap that also started outside closes it
     c._wrap = w; return c;
   }
   _modals() {
@@ -215,7 +220,7 @@ export class UI {
     this.done = this._dialog("done"); el("h2", "", this.done, STR.complete.title); el("p", "blurb", this.done, STR.complete.body);
     this.doneContact = el("a", "btn", this.done, STR.complete.contact); const k = el("button", "btn quiet", this.done, STR.complete.keep); k.addEventListener("click", () => this.close());
   }
-  open(which) { this.close(true); this._at = performance.now(); this._open = this[which]; this._back = document.activeElement; this._open._wrap.classList.remove("hidden"); fx.sheet(this._open); this._open.querySelector("button,a")?.focus({ preventScroll: true }); }
+  open(which) { this.close(true); this._open = this[which]; this._back = document.activeElement; this._open._wrap.classList.remove("hidden"); fx.sheet(this._open); this._open.querySelector("button,a")?.focus({ preventScroll: true }); }
   close(silent) { if (!this._open) return false; this._open._wrap.classList.add("hidden"); this._open = null; this._back?.blur?.(); if (!silent) this.onClose?.(); return true; }
   get modal() { return !!this._open; }
   showAbout(a) {
