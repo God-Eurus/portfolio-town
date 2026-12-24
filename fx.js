@@ -57,12 +57,13 @@ const GRADE = { uniforms: { tDiffuse: { value: null }, flash: { value: 0 }, tint
 export function createPicture(renderer, { on = true } = {}) {
   let composer = null, pass, bloom, grade; const flash = { v: 0 };
   if (on) {
-    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })); pass = new RenderPass(null, null); bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.55, 0.86); grade = new ShaderPass(GRADE);
+    composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: devicePixelRatio > 1.3 ? 2 : 4 })); pass = new RenderPass(null, null); bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.55, 0.86); grade = new ShaderPass(GRADE);
     composer.addPass(pass); composer.addPass(bloom); composer.addPass(new OutputPass()); composer.addPass(grade);
   }
   return {
     get on() { return !!composer; },
-    size(w, h, dpr) { composer?.setPixelRatio(dpr); composer?.setSize(w, h); bloom?.setSize((w * dpr) / 2, (h * dpr) / 2); }, // glow at half size: softer and four times cheaper
+    size(w, h, dpr) { composer?.setPixelRatio(dpr); composer?.setSize(w, h); bloom?.setSize((w * dpr) / 3, (h * dpr) / 3); }, // glow at a third of the size: softer and nine times cheaper
+    compile(scene, camera) { const old = renderer.getRenderTarget(); renderer.setRenderTarget(composer?.renderTarget1 ?? null); const p = renderer.compileAsync(scene, camera); renderer.setRenderTarget(old); return p; }, // programs differ by target, so prepare the ones draw() uses
     draw(scene, camera) { if (!composer) return renderer.render(scene, camera); pass.scene = scene; pass.camera = camera; grade.uniforms.flash.value = flash.v; composer.render(); },
     flash(color, k = 0.5) { if (!composer || calm || !gsap) return; grade.uniforms.tint.value.set(color); gsap.killTweensOf(flash); flash.v = k; gsap.to(flash, { v: 0, duration: 0.55, ease: "power2.out" }); },
     glow(strength, from) { if (bloom) { bloom.strength = strength; bloom.threshold = from; } }, // pale rooms want far less than a snowy dusk

@@ -24,7 +24,7 @@ export const STR = {
   allSeen: "You’ve visited them all. The light leads to the castle.",
   hud: { turbo: "Comet speed unlocked. Hold Shift." },
   prompt: { visit: "Enter {name}", talk: "Talk to Towny", site: "Open the website", leave: "Head out" },
-  card: { visit: "Visit website", contact: "Say hello", close: "Keep flying", techLabel: "Built with", eye: "A project by Gaurang" },
+  card: { visit: "Visit website", contact: "Say hello", close: "Keep flying", facts: { what: "What", who: "For", see: "Look for" }, techLabel: "Built with", next: "Next: {name}" },
   list: { title: "Projects in town", places: "Places to find", drive: "Fly me there", site: "Website", visited: "Visited" },
 
   // the two shops you can walk into that are not projects

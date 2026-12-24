@@ -22,7 +22,11 @@ export class Pile {
   constructor() { this.lit = []; this.glow = []; }
   frame(x = 0, y = 0, z = 0, yaw = 0) { return new Frame(this, new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z)); }
   // merge into meshes and add to parent
-  finish(parent, { cast = true, receive = true } = {}) {
+  finish(parent, { cast = true, receive = true, cell = 0 } = {}) {
+    if (cell) { // split a wide pile into square blocks: the camera and the sun skip the ones they can't see
+      const blocks = new Map(); for (const k of ["lit", "glow"]) { for (const g of this[k]) { g.computeBoundingBox(); const b = g.boundingBox, id = Math.floor((b.min.x + b.max.x) / 2 / cell) + "," + Math.floor((b.min.z + b.max.z) / 2 / cell); (blocks.get(id) ?? blocks.set(id, new Pile()).get(id))[k].push(g); } this[k].length = 0; }
+      return [...blocks.values()].flatMap((p) => p.finish(parent, { cast, receive }));
+    }
     const out = [];
     for (const [list, mat, shade] of [[this.lit, LIT, true], [this.glow, GLOW, false]]) {
       if (!list.length) continue;

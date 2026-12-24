@@ -24,9 +24,10 @@ export const BUSINESSES = [
     sign: ["#2f3b26", "#e9d08f"], // shop sign: background, lettering
     name: "The Craftings",
     icon: "🎨",
-    tagline: "Bespoke design, given room to breathe",
+    tagline: "Bespoke design studio",
     blurb:
       "A quiet, minimalist gallery where bespoke design work does the talking, with interactive pieces to explore.",
+    facts: { what: "Portfolio site", who: "A bespoke design studio", see: "Minimalist gallery, interactive pieces" }, // shown on the card inside
     tech: ["Next.js", "Framer Motion", "GSAP"],
     url: "https://thecraftings.com",
     accent: "#e07a5f",
@@ -37,9 +38,10 @@ export const BUSINESSES = [
     sign: ["#2a1f33", "#e6c27a"], // shop sign: background, lettering
     name: "Maison No. 3",
     icon: "✨",
-    tagline: "Luxury creative marketing",
+    tagline: "Creative marketing agency",
     blurb:
       "The online home of a creative marketing agency. Restrained, luxurious, and animated just enough to let the campaigns shine.",
+    facts: { what: "Agency website", who: "A luxury marketing agency", see: "Campaign showcase, elegant animation" }, // shown on the card inside
     tech: ["Next.js", "GSAP", "Tailwind CSS"],
     url: "https://www.maisonnoiii.com/",
     accent: "#9b8cf0",
@@ -53,6 +55,7 @@ export const BUSINESSES = [
     tagline: "Accounting for growing businesses",
     blurb:
       "Clear, calm and to the point: an accounting firm’s services laid out so business owners can find what they need and get in touch.",
+    facts: { what: "Company website", who: "An accounting firm", see: "Services at a glance, quick contact" }, // shown on the card inside
     tech: ["Next.js", "AWS Amplify", "Tailwind CSS"],
     url: "https://razlot.com",
     accent: "#4aa3c0",
@@ -66,6 +69,7 @@ export const BUSINESSES = [
     tagline: "Healthcare without borders",
     blurb:
       "Care, wherever you are. International patients meet doctors by video and plan treatment abroad, on a platform built for trust.",
+    facts: { what: "Medical travel platform", who: "International patients", see: "Video consultations with doctors" }, // shown on the card inside
     tech: ["React", "WebRTC", "Tailwind"],
     url: "https://mymedivoyage.com",
     accent: "#1fa8a0",
@@ -79,6 +83,7 @@ export const BUSINESSES = [
     tagline: "Luxury living, showcased",
     blurb:
       "Fine homes in deep maroon. Immersive galleries invite buyers in, with the residence’s services close at hand.",
+    facts: { what: "Property showcase", who: "A luxury residence", see: "Immersive galleries, service listings" }, // shown on the card inside
     tech: ["Next.js", "GSAP", "Radix UI"],
     url: "https://katewacompanies.in",
     accent: "#9e3b4a",
@@ -92,6 +97,7 @@ export const BUSINESSES = [
     tagline: "Planned surgery, made clear",
     blurb:
       "Choosing surgery shouldn’t feel like guesswork. Compare hospitals, surgeons and clear prices, with a coordinator at every step.",
+    facts: { what: "Elective surgery platform", who: "Patients planning an operation", see: "Compare hospitals, surgeons and prices" }, // shown on the card inside
     tech: ["Next.js", "React"],
     url: "https://www.zoomedo.com/",
     accent: "#4a78f0",
@@ -104,6 +110,7 @@ export const BUSINESSES = [
     tagline: "Books and a tidy desk",
     blurb:
       "Books, exam guides and lovely things for your desk, in a shop that’s bold, bright and a little bit playful.",
+    facts: { what: "Online shop", who: "Readers and students", see: "Books, exam guides, desk stationery" }, // shown on the card inside
     tech: ["Shopify"],
     url: "https://curioctybox.com/",
     accent: "#f0549a",
@@ -116,6 +123,7 @@ export const BUSINESSES = [
     tagline: "Statement jewellery",
     blurb:
       "Jewellery that starts conversations. Browse the collections, spot what’s new, and save favourites to a wishlist.",
+    facts: { what: "Online shop", who: "A jewellery label", see: "Collections, new arrivals, wishlist" }, // shown on the card inside
     tech: ["Shopify"],
     url: "https://pikojewelry.com/",
     accent: "#b9c6dc",

@@ -189,14 +189,17 @@ export class UI {
     this.srBack = el("button", "pill", r); this.srBack.innerHTML = icon("back") + `<span>${STR.showroom.back}</span>`;
     this.srHint = el("div", "room-hint", r, this.isTouch ? STR.showroom.hintTouch : STR.showroom.hint);
     const c = (this.srCard = el("article", "room-card off", r));
-    this.srEye = el("span", "eye", c); this.srName = el("h2", "", c); this.srTag = el("p", "tag", c); this.srText = el("p", "blurb", c); this.srTech = el("div", "chips", c);
-    this.srVisit = el("a", "btn", c);
+    this.srShot = el("div", "shot", c); this.srShot.append(this.srImg = el("img")); this.srImg.alt = ""; // the project's own front page, when we have a picture
+    const head = el("header", "", c); this.srName = el("h2", "", head); this.srTag = el("p", "", head);
+    this.srText = el("p", "blurb", c); this.srFacts = el("dl", "", c); const acts = el("div", "acts", c); this.srVisit = el("a", "btn", acts); this.srNext = el("button", "next", acts); this.srNext.addEventListener("click", () => this.onNext?.());
   }
-  showRoom(b) {
+  showRoom(b, next) {
     this.srName.textContent = b.name; this.srTag.textContent = b.tagline; this.srText.textContent = b.blurb;
-    this.srTech.replaceChildren(...(b.tech || []).map((t) => el("span", "", null, t)));
+    const F = STR.card.facts, rows = b.facts ? [...Object.keys(F).map((k) => [F[k], b.facts[k]]), [STR.card.techLabel, b.tech.join(", ")]] : []; this.srFacts.replaceChildren(...rows.flatMap(([k, v]) => [el("dt", "", null, k), el("dd", "", null, v)])); this.srText.classList.toggle("hidden", !!b.facts);
+    this.srShot.classList.toggle("hidden", !b.image); if (b.image) this.srImg.src = b.image; const [bg, fg] = b.sign; this.srCard.style.setProperty("--bg", bg); this.srCard.style.setProperty("--fg", fg);
+    this.srNext.classList.toggle("hidden", !next); if (next) this.srNext.textContent = STR.card.next.replace("{name}", next);
     this._link(this.srVisit, b); this.room.style.setProperty("--accent", b.accent);
-    this.srEye.textContent = b.url ? STR.card.eye : ""; this.srCard.classList.add("off"); this.srHint.classList.remove("off"); clearTimeout(this._h); this._h = setTimeout(() => this.srHint.classList.add("off"), 6000); this.room.classList.remove("off"); this.hud.classList.add("off");
+    this.srCard.classList.add("off"); this.srHint.classList.remove("off"); clearTimeout(this._h); this._h = setTimeout(() => this.srHint.classList.add("off"), 6000); this.room.classList.remove("off"); this.hud.classList.add("off");
     document.body.classList.add("indoors");
   }
   _link(a, b) {

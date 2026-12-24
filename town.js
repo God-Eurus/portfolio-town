@@ -45,7 +45,7 @@ function scatter(scene, build, list, amt, cast, glow = false, own = null) {
   for (const L of tiles.values()) {
     const m = new THREE.InstancedMesh(src.geometry, mat, L.length);
     L.forEach((t, i) => { m.setMatrixAt(i, M.compose(new THREE.Vector3(t.x, t.y ?? 0, t.z), q.setFromAxisAngle(up, t.rot), new THREE.Vector3(t.s, t.s * (t.sy ?? 1), t.s))); m.setColorAt(i, c.set(t.c ?? "#ffffff")); });
-    m.castShadow = cast; m.receiveShadow = cast; m.computeBoundingSphere(); scene.add(m);
+    m.castShadow = cast; m.receiveShadow = cast; m.computeBoundingSphere(); m.matrixAutoUpdate = false; scene.add(m);
   }
 }
 let rad; const radial = () => rad ??= canvasTex(128, 128, (x) => { const g = x.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(0.2, "rgba(255,255,255,.45)"); g.addColorStop(0.5, "rgba(255,255,255,.12)"); g.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = g; x.fillRect(0, 0, 128, 128); });
@@ -206,7 +206,7 @@ export function buildTown(scene, rng) {
   // ---------- the wider world ----------
   const sg = castle(c), hq = BUSINESSES.find((b) => b.id === "hq"); viaduct(c); const smoke = station(c); glade(c); const rings = pitch(c), prison = gloamhold(c), oak = grumbleroot(c); upturnedBoat(c); wandShop(c, board); const gates = moonGates(c, board);
   addShop(hq, 0, 0, 0, { sign: sg, tag: 27, h: 24 }, { x: 0, z: -283 }, { x: 0, z: -252, h: 0 }); shops.at(-1).tag.position.z = -290; shops.at(-1).tag.scale.multiplyScalar(1.4);
-  pile.finish(scene); flat.finish(scene, { cast: false });
+  pile.finish(scene, { cell: 70 }); flat.finish(scene, { cast: false });
 
   // ---------- woods, grass, mushrooms ----------
   const free = (x, z, m) => !colliders.some((k) => Math.abs(x - k.x) < 24 && Math.hypot(x - k.x, z - k.z) < (k.r ?? Math.hypot(k.hw, k.hd)) + m);

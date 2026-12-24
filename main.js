@@ -29,13 +29,15 @@ const tipTimer = setInterval(() => { ldTip.textContent = STR.loadingTips[++tip %
 
 // ---------- renderer ----------
 const canvas = document.getElementById("c"); canvas.setAttribute("aria-label", STR.a11y.canvas);
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const coarse = matchMedia("(pointer: coarse)").matches, glowOn = !coarse && !Qs.has("plain"); // phones and tablets go without the glow
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !glowOn, powerPreference: "high-performance" });
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92; renderer.shadowMap.enabled = true; renderer.shadowMap.type = coarse ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; renderer.debug.checkShaderErrors = Qs.has("debug");
 const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 1100);
-const picture = createPicture(renderer, { on: !matchMedia("(pointer: coarse)").matches && !Qs.has("plain") });
-let maxDpr = 2; // lowered step by step if the machine can't keep up
+const picture = createPicture(renderer, { on: glowOn });
+// Picture quality: a budget of pixels per frame, so a big sharp screen costs no more than a small one. Lowered while playing if the device can't keep up.
+const LEVELS = [1, 0.7, 0.48, 0.32]; let level = 0;
 function resize() {
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxDpr)); renderer.setSize(innerWidth, innerHeight); picture.size(innerWidth, innerHeight, renderer.getPixelRatio());
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2, Math.max(0.6, Math.sqrt(((coarse ? 1.15e6 : 3.2e6) * LEVELS[level]) / (innerWidth * innerHeight))))); renderer.setSize(innerWidth, innerHeight); picture.size(innerWidth, innerHeight, renderer.getPixelRatio());
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 addEventListener("resize", resize); resize();
@@ -60,7 +62,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 20), new THREE.Shad
 scene.add(sky);
 const hemi = new THREE.HemisphereLight("#aeb8dc", "#6d6572", 0.7), sun = new THREE.DirectionalLight("#ffcfa0", 2.3);
 const SHADOW = 46, sunDir = new THREE.Vector3(-0.62, 0.55, 0.56).normalize();
-sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.06; sun.shadow.bias = -0.0004; sun.shadow.radius = 3;
+sun.castShadow = true; sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048); sun.shadow.autoUpdate = false; sun.shadow.normalBias = 0.06; sun.shadow.bias = -0.0004; sun.shadow.radius = 3;
 Object.assign(sun.shadow.camera, { left: -SHADOW, right: SHADOW, top: SHADOW, bottom: -SHADOW, near: 1, far: 420 });
 const fill = new THREE.DirectionalLight("#8f9ac8", 0.35); fill.position.set(0.6, 0.35, -0.7); // lifts street fronts that face away from the sun
 scene.add(hemi, sun, sun.target, fill);
@@ -192,13 +194,17 @@ function enter(shop) {
   broom.state.vx = broom.state.vy = broom.state.vz = 0; ui.setPrompt(null); ui.setBubble(null);
   approach(() => fadeThrough(() => {
     settle({ back: 3.2, up: 1.3, fov: 10 }, 1.7); ui.setBubble(null); ui.toast.classList.add("off"); greeter.talk = 0; // nothing from the street follows you in
-    rooms.enter(shop.biz); state = "room"; cardUntil = 0; spoke = false; near = {}; ui.showRoom(shop.biz); setTimeout(() => state === "room" && ui.arrive(shop.biz.name, shop.biz.tagline, STR.arrive.shop, 3400), 700); rooms.render(camera, 1, 0, true); audio.ding();
+    rooms.enter(shop.biz); state = "room"; cardUntil = 0; spoke = false; near = {}; ui.showRoom(shop.biz, following(shop)?.biz.name); setTimeout(() => state === "room" && ui.arrive(shop.biz.name, shop.biz.tagline, STR.arrive.shop, 3400), 700); rooms.render(camera, 1, 0, true); audio.ding();
     if (!shop.visited) { shop.visited = true; ui.setProgress(town.shops); if (!turbo && town.shops.every((s) => s.visited)) party = true; save(); }
   }));
 }
-function leave() {
+function following(shop) { // the next project along, unvisited ones first
+  const S = town.shops, i = S.indexOf(shop), ring = [...S.slice(i + 1), ...S.slice(0, Math.max(0, i))].filter((q) => q !== shop); return ring.find((q) => !q.visited) ?? ring[0];
+}
+ui.onNext = () => { const q = following(town.shops.find((x) => x.biz === rooms.biz)); leave(() => { const a = q.arrive; teleport(broom, a.x, a.z, a.h); lookYaw = 0; }); };
+function leave(then) {
   if (state !== "room" || fading) return;
-  stopSpeak(); fadeThrough(() => { state = "play"; ui.banner.classList.add("off"); ui.hideRoom(); ui.setPrompt(null); snapCam = true; settle({ back: -4, up: -0.6, fov: -8 }, 1.5); if (party) { party = false; celebrate(); } });
+  stopSpeak(); fadeThrough(() => { state = "play"; ui.banner.classList.add("off"); ui.hideRoom(); ui.setPrompt(null); if (typeof then === "function") then(); snapCam = true; settle(typeof then === "function" ? { back: 26, up: 17, side: 9, fov: 6 } : { back: -4, up: -0.6, fov: -8 }, typeof then === "function" ? 2.2 : 1.5); if (party) { party = false; celebrate(); } });
 }
 function celebrate() { turbo = true; save(); audio.fireworks(); ui.confetti(140); ui.unlockTurbo(); ui.showComplete(ABOUT.links[1]?.url || ABOUT.links[0].url); }
 function speak(text) { if (muted || !window.speechSynthesis) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.03; u.volume = 0.9; speechSynthesis.speak(u); }
@@ -290,7 +296,7 @@ function update() {
 // ---------- outdoor camera ----------
 let camMode = 0, yaw = town.start.heading, reach = 10, steerLook = 0; // chase, far, low
 const MODES = [[9.4, 4.5, 1.7], [15, 9.5, 1.4], [6.4, 2.5, 1.7]], FOOT = [[5.6, 3, 1.95], [9, 4.6, 1.9], [3.8, 2.5, 2.05]], pos = new THREE.Vector3(), look = new THREE.Vector3(), introPos = new THREE.Vector3(), introLook = new THREE.Vector3();
-function blocked(x, z, y) { for (const c of town.colliders) if (c.h && c.h > y - 1.5 && Math.abs(x - c.x) < 14 && Math.abs(z - c.z) < 14 && (c.cam ? Math.hypot(x - c.x, z - c.z) < c.cam + 0.6 : touch(x, z, 0.9, c))) return true; return false; }
+function blocked(x, z, y, list) { for (const c of list) if (c.h && c.h > y - 1.5 && Math.abs(x - c.x) < 14 && Math.abs(z - c.z) < 14 && (c.cam ? Math.hypot(x - c.x, z - c.z) < c.cam + 0.6 : touch(x, z, 0.9, c))) return true; return false; }
 function chase(dt) {
   const v = broom.view, [D0, H0, L0] = (walker.on ? FOOT : MODES)[camMode];
   if (!drag) { const e = Math.exp(-(Math.abs(v.speed) > 2 ? 2.4 : 0.25) * dt); lookYaw *= e; if (!walker.on) lookPitch *= e; }
@@ -298,7 +304,8 @@ function chase(dt) {
   steerLook += (v.steer * Math.min(1, Math.abs(v.speed) / 12) - steerLook) * (1 - Math.exp(-3 * dt));
   const a = yaw + lookYaw, sx = Math.sin(a), sz = -Math.cos(a), alt = v.y - 1.2, y = H0 + alt + lookPitch * (walker.on ? 3.4 : 9) - v.vy * 0.1, tall = innerHeight > innerWidth ? 1.25 : 1;
   let want = (D0 + Math.max(0, v.speed) * 0.09) * tall; // pull in rather than sink into a wall
-  for (let k = 2.5; k <= want; k += 0.75) if (blocked(v.x - sx * k, v.z - sz * k, y)) { want = Math.max(walker.on ? 2.4 : 3.8, k - 0.75); break; }
+  const by = town.colliders.filter((c) => c.h && Math.abs(v.x - c.x) < 34 && Math.abs(v.z - c.z) < 34);
+  for (let k = 2.5; k <= want; k += 0.75) if (blocked(v.x - sx * k, v.z - sz * k, y, by)) { want = Math.max(walker.on ? 2.4 : 3.8, k - 0.75); break; }
   reach += (want - reach) * (snapCam ? 1 : 1 - Math.exp(-(want < reach ? 12 : 2.5) * dt)); snapCam = false;
   pos.set(v.x - sx * reach, y, v.z - sz * reach);
   pos.y = Math.max(pos.y, floorAt(pos.x, pos.z) + 1.4);
@@ -310,7 +317,10 @@ function introCam(t) { // slow drift over the rooftops, castle beyond
   introPos.set(Math.sin(a) * 160 * wide, 40 * wide, Math.cos(a) * 138 * wide); introLook.set(Math.sin(a) * -14, 7, -140);
 }
 
+let tock = 0;
 function render(now, k, dt) {
+  const redraw = !(++tock % (coarse || level > 1 ? 3 : 2)); // shadows are half the work of a frame and hold still long enough to skip some
+  if (state === "room") rooms.room.key.shadow.needsUpdate = redraw || rooms.room.key.shadow.map === null; else sun.shadow.needsUpdate = redraw || state === "loading";
   if (state === "room") { snow.value = 0; if (rooms.room.rustic) picture.glow(0.34, 0.86); else picture.glow(0.1, 1.4); rooms.render(camera, k, dt); setFov(56, dt); applyCam(camera); picture.draw(rooms.scene, camera); return; }
   picture.glow(0.34, 0.86); wind.value = now / 1000; poseBroom(broom, k, dt, simT); snow.value = 1; if (walker.on) poseWalker(walker, broom, dt, simT); else if (broom.rider) raiseArm(broom.rider, dt); magic.update(dt, renderer.domElement.height * 0.9); glowScale.value = renderer.domElement.height; const v = broom.view;
   npcs.update(dt, simT, v.x, v.z, v.y > 4 ? 0 : v.speed); greeter.mixer?.update(dt); weather.update(dt, camera.position, state !== "intro");
@@ -335,7 +345,7 @@ function render(now, k, dt) {
   }
   if (state === "play" && greeter.talk > 0) { tmp.set(greeter.x, 3.5, greeter.z).project(camera); ui.setBubble(tmp.z < 1 ? STR.greeterPassby[greeter.line] : null, (tmp.x * 0.5 + 0.5) * innerWidth, (-tmp.y * 0.5 + 0.5) * innerHeight); } else ui.setBubble(null);
   setFov(state === "intro" ? 42 : 52 + (turboOn ? 9 : 0) + Math.max(0, v.speed) * 0.14, dt); sky.position.copy(camera.position);
-  audio.setWind(state === "play" ? Math.abs(v.speed) / FLY.max : 0); if (state === "play") ui.drawMinimap(v.x, v.z, v.heading);
+  audio.setWind(state === "play" ? Math.abs(v.speed) / FLY.max : 0); if (state === "play" && !(tock % 4)) ui.drawMinimap(v.x, v.z, v.heading);
   picture.draw(scene, camera);
 }
 function setFov(f0, dt) { const f = f0 + cam.fov, n = camera.fov + (f - camera.fov) * (1 - Math.exp(-(cam.fov ? 14 : 4) * dt)); if (Math.abs(n - camera.fov) > 0.002) { camera.fov = n; camera.updateProjectionMatrix(); } }
@@ -347,7 +357,7 @@ function aimSunWide(on) {
 
 // ---------- main loop ----------
 const dev = Qs.has("dev"), devEl = document.getElementById("dev"); if (dev) devEl.style.display = "block";
-let last = performance.now(), acc = 0, frames = 0, ms = 0, slow = 0, fps = 0;
+let last = performance.now(), acc = 0, frames = 0, ms = 0, slow = 0, fps = 0, first = 0, settled = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = (now - last) / 1000, dt = Math.min(0.1, Math.max(0, raw)); last = now; acc += dt;
@@ -357,13 +367,18 @@ function frame(now) {
   frames++; ms += raw;
   if (ms < 1) return;
   fps = Math.round(frames / ms); frames = ms = 0; slow = fps < 50 ? slow + 1 : 0;
-  if (slow >= 3 && picture.on) { slow = 0; picture.drop(); resize(); return; } // glow goes first, sharpness second
-  if (slow >= 3 && maxDpr > 1) { slow = 0; maxDpr = Math.max(1, Math.min(maxDpr, devicePixelRatio) - 0.5); resize(); }
+  if (slow >= 2 && !settled) {
+    slow = 0; first ||= fps;
+    if (level === 2 && fps < first * 1.1) { level = 0; settled = true; } // fewer pixels didn't help (a battery saver's 30 fps, say): keep the sharp picture
+    else if (level < LEVELS.length - 1) { level++; if (level === 2 && picture.on) { picture.drop(); } } else settled = true;
+    resize();
+  }
   if (dev) devEl.textContent = `${fps} fps, ${renderer.info.render.calls} calls, ${(renderer.info.render.triangles / 1000) | 0}k tris, dpr ${renderer.getPixelRatio()}`;
 }
 if (dev) window.__game = { scene, camera, broom, town, rooms, renderer, ui, held, edges, greeter, npcs, weather, enter, leave, goTo, teleport, walker, magic, audio, picture, cam, castSpell, mount, loopAt, AREAS, SIGHTS, start, THREE, get state() { return state; }, get fps() { return fps; }, set orbit(v) { lookYaw = v; } };
 
-await renderer.compileAsync(scene, camera); renderer.info.autoReset = false; render(performance.now(), 1, 0); last = performance.now();
+await picture.compile(scene, camera); renderer.info.autoReset = false;
+{ rooms.enter(town.shops[0].biz); state = "room"; rooms.render(camera, 1, 0, true); await picture.compile(rooms.scene, camera); render(performance.now(), 1, 0); state = "loading"; audio.init(); } // the first room and the sound get ready behind the loading screen, not mid-game render(performance.now(), 1, 0); last = performance.now();
 tick(); clearInterval(tipTimer); state = "intro"; settle({ back: 46, up: 24 }, 4.2, "power2.out"); titleIn(ui.intro);
 setTimeout(() => { ld.classList.add("gone"); setTimeout(() => ld.remove(), 750); }, 350);
 requestAnimationFrame(frame);

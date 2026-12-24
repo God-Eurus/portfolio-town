@@ -118,7 +118,7 @@ export function buildNPCs(scene, rng, rawPaths, count, chars = {}) {
 
       setClip(n);
       if (n.mode === "walk" && n.clip) n.clip.timeScale = n.speed / 1.5; // feet match ground speed
-      n.g.visible = distCar < 130; if (distCar < 60) n.char.mixer.update(dt); // too far to see the legs move
+      n.g.visible = n.g.matrixWorldAutoUpdate = distCar < 130; if (distCar < 60) n.char.mixer.update(dt); // too far to see the legs move
       n.g.position.y = n.path.y;
       n.g.position.x = n.x;
       n.g.position.z = n.z;
