@@ -120,3 +120,7 @@ The layout is set by `WORLD.loop` in `config.js` and the lane points in `land.js
 ## Private models
 
 `local.js` looks for `private/models/{hut,engine,wizard,boy}.glb` on your own computer only and shows them in place of, or beside, the town's own versions. `private/` is ignored by git, so visitors see the originals.
+
+## The wand shop and the hut
+
+Both can be entered but do not count as projects. Their names and text are in `indoors` in `strings.js`, their rooms are `wands` and `boat` in `rooms.js`, and the questions and wands are in `wands.js`. A visitor's wand is remembered in their own browser.

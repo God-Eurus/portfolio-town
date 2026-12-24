@@ -60,7 +60,7 @@ const fold = (k, t) => 1 + (Math.sin(k * 57 + Math.sin(k * 11) * 2) * 0.05 + Mat
 const CUT = {
   long: () => sheet(16, 64, (t, k) => { const sh = step(0, 0.17, t), rx = 0.085 + sh * 0.19 + t * 0.13, rz = 0.085 + sh * 0.09 + t * 0.19, gap = 0.1 + t * 0.2, a = gap + k * (6.2832 - gap * 2), f = fold(k, t); return [Math.sin(a) * rx * f, 1.5 - t * 1.02 - 0.035 * Math.abs(Math.sin(a)) * sh * (1 - t), Math.cos(a) * rz * f - 0.01]; }),
   // for riding: hugs the shoulders, then streams out behind
-  ride: () => sheet(18, 44, (t, k) => { const u = k * 2 - 1, sh = step(0, 0.22, t), w = 0.1 + sh * 0.2 + t * 0.22, a = u * (1.9 - t * 0.9), out = step(0.2, 1, t); return [Math.sin(a) * w * fold(k, t), 1.5 - t * 0.62 + out * 0.12 + Math.sin(t * 7 + u * 3) * 0.03 * t, 0.06 - Math.cos(a) * (0.12 + sh * 0.06) - out * 0.85 + (1 - t) * 0.02]; }),
+  ride: () => sheet(20, 48, (t, k) => { const u = k * 2 - 1, sh = step(0, 0.2, t), w = 0.1 + sh * 0.13 + t * 0.09, a = u * (1.95 - t * 0.75), f = 1 + (Math.sin(u * 19) * 0.07 + Math.sin(u * 8 + 1) * 0.06) * step(0.15, 0.9, t) * 1.6; return [Math.sin(a) * w * f, -t * 1.12 - 0.02 * Math.abs(u) * sh + (t > 0.95 ? Math.sin(u * 23) * 0.015 : 0), 0.055 - Math.cos(a) * (0.12 + sh * 0.05) * f - t * 0.16]; }), // pivots at the collar
   collar: () => new THREE.TorusGeometry(0.108, 0.036, 8, 26).scale(1.15, 1, 1.7).rotateX(Math.PI / 2 + 0.28).translate(0, 1.45, -0.035),
   hood: () => sheet(14, 28, (t, k) => { const a = (k * 2 - 1) * (2.45 - t * 0.12), y = 1.43 + t * 0.36, r = Math.sin(Math.min(1, 0.42 + (1 - t) * 0.75) * 1.5708) * (t > 0.92 ? 0.5 : 1), w = 0.135 * Math.sqrt(Math.max(0.02, 1 - Math.max(0, t - 0.55) ** 2 * 4.6)); return [Math.sin(a) * w * r * (1 + Math.sin(k * 31) * 0.02), y + (1 - Math.abs(k * 2 - 1)) * 0.02, -Math.cos(a) * w * 1.25 * r - 0.005]; }),
   pin: () => new THREE.SphereGeometry(0.017, 10, 7).translate(0, 1.4, 0.125),
@@ -79,9 +79,9 @@ export function makeCharacter(gltf, { scale = 1, tint = "#5a3040", plain = false
   body.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; if (plain && o.name === "body") { o.material = o.material.clone(); o.material.color.set(tint).lerp(new THREE.Color("#ffffff"), 0.3); } } });
   if (!plain) {
     const c = cloth(mute("#" + new THREE.Color(tint).getHexString(), 0.6)), wear = new THREE.Group(); wear.scale.setScalar(TALL / 1.7);
-    for (const n of [cut, hood ? "hood" : "collar", "pin"]) { const m = new THREE.Mesh((shapes[n] ??= CUT[n]()), n === "pin" ? brass : c); m.castShadow = n !== "pin"; m.receiveShadow = true; wear.add(m); }
+    for (const n of [cut, hood ? "hood" : "collar", "pin"]) { const m = new THREE.Mesh((shapes[n] ??= CUT[n]()), n === "pin" ? brass : c); if (cut === "ride" && n !== "ride") m.position.set(0, -1.44, 0); m.castShadow = n !== "pin"; m.receiveShadow = true; wear.add(m); }
     if (cut === "ride") { // follows the spine as the rider leans
-      const sp = body.getObjectByName("Bip01_Spine1"); body.updateMatrixWorld(true); obj.updateMatrixWorld(true); obj.add(wear); obj.userData.lean = wear; if (sp) { wear.rotation.x = 0.42; wear.position.set(0, 0.06, -0.62); }
+      const sp = body.getObjectByName("Bip01_Spine1"); body.updateMatrixWorld(true); obj.updateMatrixWorld(true); obj.add(wear); obj.userData.lean = wear; if (sp) wear.position.set(0, (1.42 * TALL) / 1.7, 0.42);
     } else obj.add(wear);
   }
   const mixer = new THREE.AnimationMixer(body), actions = {}; for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);

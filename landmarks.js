@@ -125,20 +125,6 @@ export function pitch(c) {
   return rings;
 }
 
-// ---------- brooms overhead ----------
-export function riders(c) {
-  const C = ["#7a2e3c", "#23356b", "#2f7a5a", "#8a6a2f"], out = C.map((col, i) => {
-    const p = c.pile(), f = p.frame(), g = new THREE.Group(); // flies toward +z
-    f.put(new THREE.CylinderGeometry(0.06, 0.06, 3.2, 5).rotateX(Math.PI / 2), "#8a5f3c", 0, 0, 0.2); f.put(new THREE.ConeGeometry(0.4, 1.3, 7).rotateX(Math.PI / 2), "#b98a4a", 0, 0, -1.7);
-    f.cyl(0.24, 0.5, 1.1, col, 0, 0, -0.1, { seg: 7, rx: 0.45 }); f.ball(0.3, "#e3b48f", 0, 1.3, 0.45, { seg: 8 }); f.cyl(0.55, 0.55, 0.05, col, 0, 1.46, 0.42, { seg: 9 }); f.cyl(0.02, 0.3, 0.9, col, 0, 1.48, 0.4, { seg: 7, rx: -0.3 }); f.put(new THREE.BoxGeometry(0.8, 0.05, 1.5), shadeHex(col, 0.7), 0, 0.75, -0.9, { rx: 0.25 });
-    p.finish(g, { cast: false, receive: false }); g.scale.setScalar(1.5); c.scene.add(g); return g;
-  });
-  return (t) => out.forEach((g, i) => {
-    const w = 0.16 + i * 0.02, a = t * w + i * 1.7, [cx, cz, rx, rz, y] = i < 2 ? [10, -205, 78, 55, 30] : [AREAS.pitch.x, AREAS.pitch.z, 34, 26, 12], b = a + 0.02, P = (q) => [cx + Math.sin(q) * rx, y + i * 3 + Math.sin(q * 3) * 4, cz + Math.cos(q) * rz], [x, h, z] = P(a), [x2, h2, z2] = P(b);
-    g.position.set(x, h, z); g.rotation.set(-Math.atan2(h2 - h, Math.hypot(x2 - x, z2 - z)), Math.atan2(x2 - x, z2 - z), 0, "YXZ"); g.rotateZ(-0.3);
-  });
-}
-
 // ---------- Gloamhold: a half-drowned drum of iron inside a crown of leaning basalt ----------
 export function gloamhold(c) {
   const p = c.pile(), { x: X, z: Z } = TARN, f = p.frame(X, 0, Z), B = "#343845", B2 = "#4a5060", RUST = "#6e4636", TEAL = "#5fe0c8";

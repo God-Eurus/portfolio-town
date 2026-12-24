@@ -11,14 +11,20 @@ import { giveWand } from "./magic.js";
 const NOSE = 0.9; // two collision circles, front and back
 export const HOVER = 1.2;
 
-export function buildBroom(start, gltf) {
-  const group = new THREE.Group(), body = new THREE.Group(), shell = new THREE.Group(), p = new Pile(), f = p.frame();
+function broomShell() { // modelled facing +z
+  const shell = new THREE.Group(), p = new Pile(), f = p.frame();
   f.put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, 0, -1.3], [0.02, 0.03, -0.5], [-0.02, -0.01, 0.3], [0.02, 0.03, 1.1], [0, 0.09, 1.9]].map((v) => new THREE.Vector3(...v))), 24, 0.05, 8), "#6a4e36", 0, 0, 0, { m: "wood", shade: 0, dry: true }); f.ball(0.05, "#6a4e36", 0, 0.09, 1.9, { seg: 8, m: "wood", dry: true }); // hand-cut ash, never quite straight
   for (let i = 0; i < 46; i++) { const a = i * 2.4, q = Math.sqrt(i / 46), w = 0.16 + q * 0.1; f.put(new THREE.CylinderGeometry(0.009, 0.014, 1.25 + (i % 5) * 0.06, 3).rotateX(Math.PI / 2), i % 3 ? "#7a6040" : "#5e4830", Math.sin(a) * q * w, Math.cos(a) * q * w, -1.75, { m: "plain", dry: true, shade: 0, rx: Math.cos(a) * q * 0.12, ry: -Math.sin(a) * q * 0.12 }); } for (const z of [-1.2, -1.36]) f.ring(0.115, 0.022, "#8a6a3a", 0, 0, z, { m: "plain", dry: true });
   f.box(0.03, 0.34, 0.03, "#24252b", 0, -0.36, 1.75, { dry: true }); f.cyl(0.13, 0.1, 0.26, "#ffa84e", 0, -0.6, 1.75, { seg: 6, glow: true }); f.cyl(0.03, 0.17, 0.12, "#24252b", 0, -0.35, 1.75, { seg: 6, dry: true }); // lantern on the handle
   p.finish(shell, { receive: false });
+  return shell;
+}
+function seat(shell, gltf, o) { const c = makeCharacter(gltf, { scale: 0.8, cut: "ride", ...o }); c.obj.position.set(0, -1.12, -0.35); shell.add(c.obj); c.actions.Sit_Chair_Idle?.play(); return c; }
+
+export function buildBroom(start, gltf) {
+  const group = new THREE.Group(), body = new THREE.Group(), shell = broomShell();
   let mixer = null, rider = null;
-  if (gltf) { const c = makeCharacter(gltf, { scale: 0.8, tint: "#6e2f3c", cut: "ride" }); c.obj.position.set(0, -1.12, -0.35); shell.add(c.obj); rider = c; c.cast = 0; c.tip = giveWand(c.obj); c.actions.Sit_Chair_Idle?.play(); mixer = c.mixer; }
+  if (gltf) { rider = seat(shell, gltf, { tint: "#6e2f3c" }); rider.cast = 0; rider.tip = giveWand(rider.obj); mixer = rider.mixer; }
   shell.rotation.y = Math.PI; body.add(shell); group.add(body); // modelled facing +z, flies toward -z
   const state = { x: start.x, y: HOVER, z: start.z, heading: start.heading, vx: 0, vy: 0, vz: 0, speed: 0, steer: 0 };
   return { group, body, mixer, rider, state, prev: { ...state }, view: { ...state }, pitch: 0, roll: 0 };
@@ -94,5 +100,19 @@ export function poseBroom(b, k, dt, t) {
   const go = Math.min(1, Math.abs(v.speed) / 14), e = 1 - Math.exp(-6 * dt);
   b.group.position.set(v.x, v.y + Math.sin(t * 2.1) * 0.09 * (1 - go * 0.6), v.z); b.group.rotation.y = -v.heading;
   b.pitch += (v.vy * 0.045 - go * 0.05 - b.pitch) * e; b.roll += (-v.steer * (0.16 + 0.38 * go) - b.roll) * e;
-  b.body.rotation.set(b.pitch, 0, b.roll); b.mixer?.update(dt);
+  b.body.rotation.set(b.pitch, 0, b.roll); b.mixer?.update(dt); stream(b.rider, go, t, dt);
+}
+
+// the cape hangs when you hover and streams out as you pick up speed
+function stream(c, go, t, dt) { const w = c?.obj.userData.lean; if (!w) return; const want = 0.02 + go * 0.62 + Math.sin(t * (2 + go * 5)) * (0.03 + go * 0.035); w.rotation.x += (want - w.rotation.x) * Math.min(1, dt * 5); w.rotation.z = Math.sin(t * 1.7) * 0.03; }
+
+// other people out flying: the same riders and brooms as yours, each on a lazy circuit
+export function buildFlyers(scene, gltf, { castle, course }) {
+  if (!gltf) return () => {};
+  const all = ["#34506e", "#3f5f4c", "#6a5132", "#574468"].map((tint, i) => { const shell = broomShell(), c = seat(shell, gltf, { tint, hood: i % 2 === 1 }), tilt = new THREE.Group(), g = new THREE.Group(); shell.traverse((o) => { if (o.isMesh) o.castShadow = false; }); tilt.add(shell); g.add(tilt); scene.add(g); c.mixer.update(i * 0.7); return { g, tilt, c, i, roll: 0 }; });
+  const P = new THREE.Vector3(), Q = new THREE.Vector3(), where = (i, a, v) => { const [cx, cz, rx, rz, y] = i < 2 ? [castle.x, castle.z, 74, 52, 27] : [course.x, course.z, 33, 25, 13]; return v.set(cx + Math.sin(a) * rx + Math.sin(a * 2 + i) * 8, y + i * 2.5 + Math.sin(a * 3) * 3.2, cz + Math.cos(a) * rz); };
+  return (t, dt, eye) => { for (const f of all) {
+    const speed = f.i < 2 ? 0.15 : 0.3, a = t * (speed + f.i * 0.012) + f.i * 2.4; where(f.i, a, P); f.g.position.copy(P); f.g.visible = P.distanceTo(eye) < 240; if (!f.g.visible) continue;
+    where(f.i, a + 0.03, Q).sub(P); const yaw = Math.atan2(Q.x, Q.z); let turn = yaw - (f.yaw ?? yaw); turn = Math.atan2(Math.sin(turn), Math.cos(turn)); f.yaw = yaw; f.g.rotation.y = yaw; f.roll += (Math.max(-0.6, Math.min(0.6, (-turn / Math.max(dt, 0.004)) * 0.9)) - f.roll) * Math.min(1, dt * 3); f.tilt.rotation.set(-Math.atan2(Q.y, Math.hypot(Q.x, Q.z)) * 0.8, 0, f.roll); f.c.mixer.update(dt); stream(f.c, 0.8, t + f.i * 3, dt);
+  } };
 }

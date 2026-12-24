@@ -122,7 +122,7 @@ export class GameAudio {
     if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) try {
       const res = await fetch("./private/music.mp3"); if (!res.ok) throw 0;
       const src = this.ctx.createBufferSource(), g = this.ctx.createGain(); src.buffer = await this.ctx.decodeAudioData(await res.arrayBuffer()); src.loop = true;
-      g.gain.setValueAtTime(0, this.ctx.currentTime); g.gain.linearRampToValueAtTime(0.32, this.ctx.currentTime + 1.5); src.connect(g).connect(this.master); if (this._musicOn) { src.start(); this.track = src; } return;
+      g.gain.setValueAtTime(0, this.ctx.currentTime); g.gain.linearRampToValueAtTime(0.32, this.ctx.currentTime + 1.5); src.connect(g).connect(this.master); if (this._musicOn) { src.start(); this.track = src; this.trackGain = g; } return;
     } catch { /* no private track here */ }
     this._tune();
   }
@@ -161,6 +161,10 @@ export class GameAudio {
     const ctx = this.ctx; for (const [k, a, len] of [[1, 1, 1.7], [2.76, 0.22, 0.6], [5.4, 0.08, 0.25]]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f * k; g.gain.setValueAtTime(gain * a, t); g.gain.exponentialRampToValueAtTime(0.0008, t + len); o.connect(g); g.connect(this.musicBus); if (this.hall) g.connect(this.hall); o.start(t); o.stop(t + len + 0.05); }
   }
 
+  restMusic(on) { // fade the town's tune out while the visitor listens to something else
+    if (this.ctx) this.musicBus.gain.setTargetAtTime(on ? 0 : 0.13, this.ctx.currentTime, 0.4);
+    if (this.trackGain) this.trackGain.gain.setTargetAtTime(on ? 0 : 0.32, this.ctx.currentTime, 0.4);
+  }
   stopMusic() {
     this._musicOn = false; this.track?.stop(); this.track = null;
     clearInterval(this._musicTimer);

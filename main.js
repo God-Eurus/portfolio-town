@@ -1,14 +1,15 @@
 // Boot, game loop, camera, input and the outdoors ↔ indoors flow.
 import * as THREE from "three";
-import { SEED, WORLD, FLY, ABOUT } from "./config.js";
+import { SEED, WORLD, FLY, ABOUT, THEME_URL } from "./config.js";
 import { STR } from "./strings.js";
 import { mulberry32, snow, loadSurfaces, LIT } from "./geo.js";
 import { buildTown, wind, glowScale } from "./town.js";
 import { loopAt, AREAS, SIGHTS, floorAt } from "./land.js";
 import { loadCharacters, makeCharacter, CHARACTERS } from "./characters.js";
-import { buildBroom, stepBroom, poseBroom, teleport, touch } from "./broom.js";
+import { buildBroom, stepBroom, poseBroom, teleport, touch, buildFlyers } from "./broom.js";
 import { buildWalker, stepWalk, poseWalker, raiseArm, dryAt } from "./walk.js";
-import { createMagic, SPELLS } from "./magic.js";
+import { createMagic, setWand, wandGlow, SPELLS } from "./magic.js";
+import { savedWand, keepWand, describe } from "./wands.js";
 import { buildNPCs } from "./npcs.js";
 import { Rooms } from "./rooms.js";
 import { createWeather } from "./weather.js";
@@ -78,10 +79,11 @@ async function skyLight() { // a small HDR dusk lights every surface
 }
 const [chars, env] = await Promise.all([loadCharacters(tick), skyLight().finally(tick), loadSurfaces().finally(tick)]); scene.environment = env; chars.env = env;
 await new Promise((r) => setTimeout(r, 30)); // let the bar paint before the heavy step
-const town = buildTown(scene, rng), broom = buildBroom(town.start, chars.Mage); scene.add(broom.group);
+const town = buildTown(scene, rng); wandGlow(town.glowTex); const broom = buildBroom(town.start, chars.Mage); scene.add(broom.group);
+const flyers = buildFlyers(scene, chars.Mage, { castle: { x: 10, z: -205 }, course: AREAS.pitch });
 const walker = buildWalker(chars.Mage); if (walker.obj) scene.add(walker.obj);
 const magic = createMagic(scene, { glowTex: town.glowTex, solids: () => town.colliders, onLand: (id, p) => { npcs.honkAt(p.x, p.z); if (id === "ember") town.scatter(p.x, p.z); } });
-const npcs = buildNPCs(scene, rng, town.npcPaths, WORLD.npcCount, chars), rooms = new Rooms(chars, town.glowTex);
+const npcs = buildNPCs(scene, rng, town.npcPaths, WORLD.npcCount, chars), rooms = (chars.glowTex = town.glowTex, new Rooms(chars, town.glowTex));
 const audio = new GameAudio(), weather = createWeather(scene, { sky, sun, hemi, lit: [LIT, town.ground.material] }, audio), ui = new UI();
 ui.initMinimap(town.shops); ui.setWeatherIcon(weather.preset.icon);
 
@@ -93,6 +95,8 @@ if (chars.Mage) {
   c.mixer.addEventListener("finished", () => c.actions.Idle.reset().crossFadeFrom(c.actions.Cheer, 0.3, false).play());
 }
 function wave() { const a = greeter.actions; if (!a?.Cheer || a.Cheer.isRunning()) return; a.Cheer.reset().setLoop(THREE.LoopOnce, 1); a.Cheer.clampWhenFinished = true; a.Cheer.crossFadeFrom(a.Idle, 0.2, false).play(); }
+
+{ const w = savedWand(); if (w) { const d = describe(w); setWand({ ...d, len: 0.6 + w.length / 36 }); } }
 
 // ---------- saved progress ----------
 let turbo = false;
@@ -152,6 +156,8 @@ canvas.addEventListener("pointercancel", () => { drag = null; });
 // ---------- UI wiring ----------
 let muted = false;
 const toggleMute = () => { muted = !muted; audio.setMuted(muted); ui.setMuteIcon(muted); if (muted) stopSpeak(); };
+let themeOn = false; ui.themeBtn.classList.toggle("hidden", !THEME_URL);
+ui.themeBtn.onclick = () => { themeOn = !themeOn; audio.restMusic(themeOn); ui.setTheme(themeOn); ui.say(themeOn ? STR.theme.on : STR.theme.off, 2600); if (themeOn) window.open(THEME_URL, "_blank", "noopener"); };
 ui.muteBtn.onclick = toggleMute; ui.camBtn.onclick = () => edges.add("camera"); ui.helpBtn.onclick = () => ui.open("help");
 ui.onSpell = (id) => edges.add(id); ui.setSpell("ember");
 ui.weatherBtn.onclick = () => ui.setWeatherIcon(weather.cycle().icon);
@@ -205,6 +211,9 @@ function mount(on) { // on = true: back on the broom
   broom.state.vx = broom.state.vz = broom.state.vy = 0; Object.assign(broom.prev, broom.state); ui.setFoot(!on); audio.whoosh(); if (!on) ui.say(STR.foot.on, 3200);
 }
 function nextShop() { const s = broom.state, d = (q) => Math.hypot(q.doorX - s.x, q.doorZ - s.z), left = town.shops.filter((q) => !q.visited).sort((a, b) => d(a) - d(b)); return left[0] ?? null; }
+function giveOwnWand(w) { // the wandmaker hands it over
+  keepWand(w); const d = describe(w); setWand({ ...d, len: 0.6 + w.length / 36 }); rooms.showWand(d.color); audio.cast("way"); audio.ding(); picture.flash(d.color, 0.7); kick({ back: 1.2, fov: 8 }, 1.2); ui.say(STR.quiz.kept, 3200);
+}
 function castFromKeys() { if (ui.modal) return; for (const { id } of SPELLS) if (edges.has(id)) castSpell(id); if (edges.has("spark")) castSpell(spell); }
 function castSpell(id) {
   if (simT < ready) return; ready = simT + 0.42; spell = id; ui.setSpell(id); audio.cast(id);
@@ -219,8 +228,9 @@ function castSpell(id) {
   magic.cast(id, tipAt, aim, to); if (Math.hypot(s.x - greeter.x, s.z - greeter.z) < 20) wave();
 }
 function nearest() {
-  const s = broom.state; if (s.y > 7) return null; let best = null, bd = WORLD.shopTrigger;
+  const s = broom.state; if (s.y - floorAt(s.x, s.z) > 7) return null; let best = null, bd = WORLD.shopTrigger;
   for (const shop of town.shops) { const d = Math.hypot(s.x - shop.doorX, s.z - shop.doorZ); if (d < bd) { best = shop; bd = d; } }
+  for (const p of town.extras) { const d = Math.hypot(s.x - p.doorX, s.z - p.doorZ); if (d < 5.5 && d < bd) { best = p; bd = d; } }
   return best ?? (Math.hypot(s.x - greeter.x, s.z - greeter.z) < 6 && Math.abs(s.speed) < 3 ? "greeter" : null);
 }
 
@@ -267,9 +277,9 @@ function update() {
     if (!ui.modal) { if (edges.has("mount")) { if (walker.on) mount(true); else landing = landing ? 0 : 1e-3; } castFromKeys(); }
   } else if (state === "room" && !fading) {
     near = rooms.step(STEP, input);
-    const show = near.screen || near.staff || simT < cardUntil; ui.revealRoom(show);
+    const show = near.screen || (near.staff && rooms.biz.id !== "wands") || simT < cardUntil; ui.revealRoom(show);
     if (near.staff && !spoke) { spoke = true; rooms.greet(); speak(rooms.biz.blurb); }
-    ui.setPrompt(null);
+    const ask = rooms.biz.id === "wands" && near.staff && !ui.modal; ui.setPrompt(ask ? (savedWand() ? rooms.biz.again : rooms.biz.prompt) : null); if (ask && edges.has("interact")) ui.askWand(giveOwnWand);
     if (edges.has("interact") && show && rooms.biz.url) ui.srVisit.click();
     if (near.door) leave();
     castFromKeys();
@@ -304,7 +314,7 @@ function render(now, k, dt) {
   if (state === "room") { snow.value = 0; rooms.render(camera, k, dt); setFov(56, dt); applyCam(camera); picture.draw(rooms.scene, camera); return; }
   wind.value = now / 1000; poseBroom(broom, k, dt, simT); snow.value = 1; if (walker.on) poseWalker(walker, broom, dt, simT); else if (broom.rider) raiseArm(broom.rider, dt); magic.update(dt, renderer.domElement.height * 0.9); glowScale.value = renderer.domElement.height; const v = broom.view;
   npcs.update(dt, simT, v.x, v.z, v.y > 4 ? 0 : v.speed); greeter.mixer?.update(dt); weather.update(dt, camera.position, state !== "intro");
-  const ev = town.animate(now / 1000, dt, state === "play" && !ui.modal ? broom.state : null);
+  flyers(simT, dt, camera.position); const ev = town.animate(now / 1000, dt, state === "play" && !ui.modal ? broom.state : null);
   if (ev) { const s = broom.state, d = Math.hypot(s.x - ev.x, s.z - ev.z) || 1; s.vx = ((s.x - ev.x) / d) * 11; s.vz = ((s.z - ev.z) / d) * 11; audio.bump(); if (!ui.reducedMotion) shake = 0.3; ui.say(STR.hits[ev.kind], 2200); }
   town.shops.forEach((s, i) => {
     s.tag.position.y = s.tagY + Math.sin(simT * 1.6 + i) * 0.2; s.marker.scale.setScalar(s.visited ? 1 : 1 + Math.sin(simT * 3 + i) * 0.05); s.marker.material.opacity = s.visited ? 0.45 : 0.95;

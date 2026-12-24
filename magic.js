@@ -11,13 +11,25 @@ export const SPELLS = [
 ];
 const V = new THREE.Vector3(), S = new THREE.Vector3(), Q = new THREE.Quaternion();
 
-export function giveWand(obj) { // into the right hand; returns the tip
-  const hand = obj.getObjectByName("Bip01_R_Hand"); if (!hand) return null;
-  const p = new Pile(), f = p.frame(), g = new THREE.Group(), tip = new THREE.Object3D(), o = { m: "wood", dry: true, shade: 0 };
-  f.cyl(0.011, 0.02, 0.86, "#5a3c28", 0, 0, 0, { ...o, seg: 8 }); f.cyl(0.031, 0.026, 0.2, "#33221a", 0, -0.06, 0, { ...o, seg: 10 }); for (const y of [0.15, 0.2]) f.ring(0.03, 0.007, "#a8813f", 0, y, 0, { m: "plain", dry: true, rx: Math.PI / 2 });
-  p.finish(g, { receive: false }); tip.position.y = 0.88; g.add(tip);
-  obj.updateMatrixWorld(true); hand.getWorldScale(S); g.scale.setScalar(obj.scale.x / S.x); g.position.set(0.14 / S.x * obj.scale.x, 0, 0.03 / S.x * obj.scale.x); g.rotation.z = -Math.PI / 2; hand.add(g); return tip;
+const PLAIN = { shaft: "#5a3c28", grip: "#33221a", band: "#a8813f", carve: "rings", color: "#ffcf8a", len: 0.86 }, held = []; let style = PLAIN, glowMap = null;
+function carveWand(g) { // the wand itself, in the current style
+  for (const m of [...g.children]) if (!m.isObject3D || m.isMesh) { g.remove(m); m.geometry.dispose(); }
+  const p = new Pile(), f = p.frame(), o = { m: "wood", dry: true, shade: 0 }, L = style.len, b = { m: "plain", dry: true, shade: 0 };
+  f.cyl(0.010, 0.021, L, style.shaft, 0, 0, 0, { ...o, seg: 9 }); f.cyl(0.032, 0.027, 0.21, style.grip, 0, -0.07, 0, { ...o, seg: 12 }); f.ball(0.034, style.band, 0, -0.08, 0, { ...b, seg: 10 }); for (const y of [0.15, 0.2]) f.ring(0.029, 0.007, style.band, 0, y, 0, { ...b, rx: Math.PI / 2 });
+  if (style.carve === "twist") for (let i = 0; i < 26; i++) f.ball(0.0085, style.grip, Math.sin(i * 0.8) * 0.02, 0.24 + i * 0.014, Math.cos(i * 0.8) * 0.02, { ...b, seg: 5 });
+  if (style.carve === "knots") for (let i = 0; i < 4; i++) f.ball(0.027 - i * 0.003, style.shaft, 0, 0.3 + i * 0.13, 0, { ...o, seg: 9, sq: 0.8 });
+  if (style.carve === "vine") for (let i = 0; i < 15; i++) f.put(new THREE.SphereGeometry(0.014, 6, 4).scale(1, 1.7, 0.5), i % 3 ? style.band : "#6d7f45", Math.sin(i * 1.3) * 0.024, 0.24 + i * 0.027, Math.cos(i * 1.3) * 0.024, { ...b, ry: i * 1.3 });
+  if (style.carve === "rings") for (let i = 0; i < 5; i++) f.ring(0.024 - i * 0.002, 0.005, style.band, 0, 0.28 + i * 0.05, 0, { ...b, rx: Math.PI / 2 });
+  p.finish(g, { receive: false }); g.userData.tip.position.y = L + 0.02; const s = g.userData.spark; if (s) { s.position.y = L; s.material.color.set(style.color); }
 }
+export function setWand(w) { style = { ...PLAIN, ...w }; held.forEach(carveWand); } // every hand that holds yours
+export const wandColor = () => style.color;
+export function giveWand(obj) { // into the right hand; returns the tip
+  const hand = obj.getObjectByName("Bip01_R_Hand"); if (!hand) return null; const g = new THREE.Group(), tip = new THREE.Object3D(); g.userData.tip = tip; g.add(tip);
+  if (glowMap) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending })); s.scale.setScalar(0.22); g.userData.spark = s; g.add(s); }
+  obj.updateMatrixWorld(true); hand.getWorldScale(S); const k = obj.scale.x / S.x; g.scale.setScalar(k); g.position.set(0.14 * k, 0, 0.03 * k); g.rotation.z = -Math.PI / 2; carveWand(g); hand.add(g); held.push(g); return tip;
+}
+export function wandGlow(map) { glowMap = map; }
 
 // solids() lists what bolts hit; floor(x, z) is the ground. Everything hangs off `root`, so it can move between rooms.
 export function createMagic(parent, { glowTex, solids, floor = floorAt, indoors = false, onLand }) {
@@ -47,11 +59,12 @@ export function createMagic(parent, { glowTex, solids, floor = floorAt, indoors 
     clear() { for (const l of lamps) { l.t = 0; l.g.visible = false; } for (const b of beds) b.t = 0; ice.count = 0; shots.length = trails.length = 0; for (const p of P) p.life = 0; },
     // from: wand tip, dir: unit aim, target: {x,z} for the trail. Returns false if there is nothing to do.
     cast(id, from, dir, target) {
-      const spell = SPELLS.find((s) => s.id === id); burst(from, 14, 2.4, spell.color, 0.32, 0.5);
+      const spell = SPELLS.find((s) => s.id === id); burst(from, 14, 2.4, spell.color, 0.32, 0.5); burst(from, 12, 3.4, style.color, 0.24, 0.7); // the wand adds a little of its own
       if (id === "ember" || id === "frost") shots.push({ id, p: from.clone(), v: dir.clone().multiplyScalar(id === "ember" ? 26 : 24), t: 0, color: spell.color });
       if (id === "gale") for (let i = 0; i < 130; i++) { const a = (i / 130) * 6.283 * 3, r = 0.8 + (i % 3) * 0.3; puff(from.x + Math.cos(a) * r, from.y - 1.2 + (i % 13) * 0.12, from.z + Math.sin(a) * r, Math.cos(a + 1.1) * 13, 1.5 + (i % 5), Math.sin(a + 1.1) * 13, 0.9, 0.55, i % 3 ? "#8c9cc4" : "#dfe8ff", { drag: 2.4 }); }
       if (id === "way" && target) trails.push({ p: from.clone(), to: target, t: 0 });
     },
+    flourish(at, color) { for (let i = 0; i < 150; i++) { const a = i * 0.42, r = 0.3 + i * 0.011; puff(at.x + Math.cos(a) * r, at.y - 1.6 + i * 0.021, at.z + Math.sin(a) * r, Math.cos(a + 1.4) * 0.8, 0.7, Math.sin(a + 1.4) * 0.8, 1 + i * 0.012, 0.3, i % 4 ? color : "#fff4dc", { drag: 0.5 }); } burst(at, 60, 5, color, 0.42, 1.4); }, // a wand meets its owner
     update(dt, px) {
       pts.material.uniforms.px.value = px;
       for (let i = shots.length - 1; i >= 0; i--) {

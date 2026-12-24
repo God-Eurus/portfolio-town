@@ -44,6 +44,7 @@ export const ui = {
   hud: (els) => els.forEach((el, i) => go(el, { opacity: [0, 1], y: [i ? -14 : -14, 0] }, { ...SOFT, delay: i * 0.07 })),
   bar: (el) => [...el.children].forEach((c, i) => go(c, { opacity: [0, 1], y: [20, 0] }, { ...S, delay: 0.25 + i * 0.06 })),
   pop: (el) => go(el, { scale: [1, 1.9, 1] }, { duration: 0.6 }),
+  stagger: (els) => els.forEach((c, i) => go(c, { opacity: [0, 1], y: [14, 0] }, { ...SOFT, delay: i * 0.06 })),
   press: (el) => go(el, { scale: [0.82, 1] }, { type: "spring", stiffness: 600, damping: 14 }),
 };
 

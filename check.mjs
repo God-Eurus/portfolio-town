@@ -25,4 +25,8 @@ for (const b of BUSINESSES) assert((SHOPS[b.id] || b.id === "hq") && hasRoom(b.i
   for (let h = 0; h < 6.3; h += 0.5) stroll({ x: 40, z: -80, heading: h }, 20, [], (s) => assert(floorAt(s.x, s.z) > -1, "never walks into the lake"));
   let top = 0; const s = stroll({ x: 0, z: 60, heading: 0 }, 3, [], (q) => { top = Math.max(top, q.y); }, { ...go, throttle: 0, climb: 1 }); assert(top > 2.4 && top < 4 && s.y < 4, "jumps about head height");
 }
+{ // every way of answering the wandmaker gives a complete wand
+  const { QUESTIONS, choose, describe } = await import("./wands.js"), seen = new Set(); for (let n = 0; n < 4 ** QUESTIONS.length; n++) { const p = QUESTIONS.map((_, q) => Math.floor(n / 4 ** q) % 4), w = choose(p), d = describe(w); assert(d.title && d.heart && d.trait && /^\d+[¼½¾]? inches$/.test(d.size) && !/undefined/.test(Object.values(d).join()), "wand is complete"); seen.add(w.first + w.second); } assert(seen.size >= 12, "answers lead to different wands");
+  assert(hasRoom("wands") && hasRoom("boat"), "the hut and wand shop have rooms");
+}
 console.log("ok");

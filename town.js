@@ -2,11 +2,12 @@
 // lamps and glow. Big set pieces come from landmarks.js.
 import * as THREE from "three";
 import { WORLD, PALETTE, BUSINESSES } from "./config.js";
+import { STR } from "./strings.js";
 import { Pile, mute, smooth, canvasTex, fitText, picture, snowy, surfaced, K } from "./geo.js";
 import { firTree, bareTree, treeMaterial } from "./trees.js";
 import { SHOPS, cottage, shadeHex, STONE, STONE2, TIMBER, GOLD, CANDLE2 } from "./buildings.js";
 import { LX, LZ, ARC, LOOP, PLOTS, sd, loopAt, LAKE, lakeQ, TARN, tarnQ, SIGHTS, AREAS, GATES, gateS, LANE, LANES, laneD, edge, PLAZA, onPath, noise, groundY, surfaceAt } from "./land.js";
-import { castle, viaduct, station, glade, pitch, riders, lampTop, gloamhold, grumbleroot, upturnedBoat, wandShop, moonGates } from "./landmarks.js";
+import { castle, viaduct, station, glade, pitch, lampTop, gloamhold, grumbleroot, upturnedBoat, wandShop, moonGates } from "./landmarks.js";
 export { loopAt, LOOP };
 
 const r = WORLD.loop.r, { hx, hz } = WORLD.loop;
@@ -172,6 +173,11 @@ export function buildTown(scene, rng) {
   }
   // name plates over the two shops people come looking for
   for (const [k, name] of [["boat", "Hagrids Hut"], ["wands", "Olliwanders"]]) { const t = plate({ name, accent: "#ffc65c" }), q = SIGHTS[k]; t.position.set(q.x, groundY(q.x, q.z) + (k === "boat" ? 12 : 16.5), q.z); signs.add(t); }
+  // doors you can use that are not projects
+  const extras = [["wands", Math.PI / 2, 8], ["boat", 2.5, 7]].map(([id, yaw, far]) => {
+    const q = SIGHTS[id], x = q.x + Math.sin(yaw) * far, z = q.z + Math.cos(yaw) * far, y = Math.max(0, groundY(x, z)), m = new THREE.Mesh(new THREE.RingGeometry(2.0, 2.12, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#ffc65c", transparent: true, opacity: 0.8 })); m.position.set(x, y + 0.3, z); scene.add(m);
+    return { biz: { id, accent: "#ffc65c", sign: ["#2a221c", "#ead9b4"], tech: [], url: "", ...STR.indoors[id] }, doorX: x, doorZ: z, extra: true, visited: true };
+  });
   // lookout over the lake
   { const p = loopAt((VIEW + 0.5) * (LOOP / PLOTS), 20), f = W.sub(p.x, 0, p.z, p.phi + Math.PI); f.box(13, 0.9, 0.7, STONE2, 0, 0, -2); for (const e of [-6.5, 0, 6.5]) f.box(1, 1.5, 1, STONE, e, 0, -2); block(p.x, p.z - 2, 6.6, 0.5, 0); for (const e of [-3.4, 3.4]) f.box(3, 0.5, 0.8, TIMBER, e, 0, 0); block(p.x, p.z, 5, 0.6, 0); }
   // crooked iron lamps
@@ -198,7 +204,7 @@ export function buildTown(scene, rng) {
   }
 
   // ---------- the wider world ----------
-  const sg = castle(c), hq = BUSINESSES.find((b) => b.id === "hq"); viaduct(c); const smoke = station(c); glade(c); const rings = pitch(c), fly = riders(c), prison = gloamhold(c), oak = grumbleroot(c); upturnedBoat(c); wandShop(c, board); const gates = moonGates(c, board);
+  const sg = castle(c), hq = BUSINESSES.find((b) => b.id === "hq"); viaduct(c); const smoke = station(c); glade(c); const rings = pitch(c), prison = gloamhold(c), oak = grumbleroot(c); upturnedBoat(c); wandShop(c, board); const gates = moonGates(c, board);
   addShop(hq, 0, 0, 0, { sign: sg, tag: 27, h: 24 }, { x: 0, z: -283 }, { x: 0, z: -252, h: 0 }); shops.at(-1).tag.position.z = -290; shops.at(-1).tag.scale.multiplyScalar(1.4);
   pile.finish(scene); flat.finish(scene, { cast: false });
 
@@ -233,9 +239,9 @@ export function buildTown(scene, rng) {
   const lane = (off) => { const out = []; for (let s = 0; s < LOOP; s += 4) { const p = loopAt(s, off); out.push([p.x, p.z]); } return out; }, ring = (x, z, q) => Array.from({ length: 20 }, (_, i) => [x + Math.sin(i * 0.314) * q, z + Math.cos(i * 0.314) * q]);
   const S = AREAS.station, C = AREAS.court; post(6.5, 121, 0.8);
   return {
-    ground, swap: c.swap, glowTex: radial(), shops, colliders, rings, npcPaths: [lane(-6.1), ring(0, 0, 6.4), ring(S.x, S.z + 1, 11.5), ring(C.x, C.z, 17), lane(-6.1)],
+    extras, ground, swap: c.swap, glowTex: radial(), shops, colliders, rings, npcPaths: [lane(-6.1), ring(0, 0, 6.4), ring(S.x, S.z + 1, 11.5), ring(C.x, C.z, 17), lane(-6.1)],
     start: { x: -1.6, z: 136, heading: 0 }, greeterSpot: { x: 6.5, z: 121, rotY: -0.45 }, surfaceAt,
     gates, scatter: prison.scatter,
-    animate(t, dt, me) { if (!me || me.z > 20) smoke(t); fly(t); const ev = prison.update(t, dt, me) || oak(t, dt, me); for (const g of rings) if (!g.lit) g.m.material.color.setHSL(0.11, 0.7, 0.5 + Math.sin(t * 3 + g.x) * 0.08); return ev; },
+    animate(t, dt, me) { if (!me || me.z > 20) smoke(t); const ev = prison.update(t, dt, me) || oak(t, dt, me); for (const g of rings) if (!g.lit) g.m.material.color.setHSL(0.11, 0.7, 0.5 + Math.sin(t * 3 + g.x) * 0.08); return ev; },
   };
 }

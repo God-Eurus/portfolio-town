@@ -17,6 +17,7 @@ export const STR = {
   start: { keys: "W A S D to fly, Space up, Q down. F to walk, 1 to 4 for magic.", touch: "Joystick flies. Tap Walk to step off, or a spell to cast." },
   rings: { hint: "Fly through every ring", count: "Ring {n} of {all}", done: "All rings lit in {t} seconds!" },
   hits: { warden: "A ghost shoves you off. Cast Patronus (1)!", snowball: "The willow got you!" },
+  theme: { on: "Opening the theme. The town’s own tune is resting.", off: "The town’s own tune is back." },
   foot: { on: "On foot. Space jumps, F calls your broom.", wet: "That’s water. Find solid ground first." },
   spells: { ember: ["Emberlight", "leaves a lantern where it lands"], frost: ["Frostbloom", "grows ice crystals"], gale: ["Galesong", "throws you skyward"], way: ["Waymark", "lights a trail to the next project"] },
   allSeen: "You’ve seen every project. Waymark leads to the castle.",
@@ -25,6 +26,12 @@ export const STR = {
   card: { visit: "Visit website", contact: "Say hello", close: "Keep flying", techLabel: "Built with" },
   list: { title: "Projects in town", places: "Places to find", drive: "Fly me there", site: "Website", visited: "Visited" },
 
+  // the two shops you can walk into that are not projects
+  indoors: {
+    wands: { name: "The Wand Shop", tagline: "Every wand turned by hand", blurb: "Timber comes in one door, wands go out the other. Speak to the wandmaker: five questions, and one of these is yours.", prompt: "Find my wand", again: "Try the questions again" },
+    boat: { name: "The Beastkeeper’s Hut", tagline: "Home to whoever needs mending", blurb: "A boat that stopped sailing and started keeping the rain off. The calf in the straw has a sprained hoof. Mind your voice, it only just fell asleep." },
+  },
+  quiz: { title: "The wandmaker looks up", step: "Question {n} of {all}", restart: "Start again", made: "Your wand", take: "Take it", heart: "Heart", length: "Length", wood: "Wood", kept: "Yours now. Give it a wave." },
   places: [
     ["boat", "Hagrid’s Hut", "An upturned boat west of the village, with a woolly beast asleep outside"],
     ["wands", "Olliwanders, wand shop", "Beside the station road, left of the welcome arch"],
@@ -51,11 +58,11 @@ export const STR = {
     closeBtn: "Got it",
   },
 
-  touchUI: { spark: "Cast", mount: "Walk", mountOn: "Fly", jump: "Jump", visit: "Enter", turbo: "Boost", rise: "Up", sink: "Down" },
+  touchUI: { spark: "Cast", ask: "Talk", mount: "Walk", mountOn: "Fly", jump: "Jump", visit: "Enter", turbo: "Boost", rise: "Up", sink: "Down" },
   showroom: {
     back: "Back outside",
     hint: "Walk with W A S D, drag to look, 1 to 4 for magic",
     hintTouch: "Joystick walks, drag to look, tap a spell",
   },
-  a11y: { canvas: "3D winter village you can fly around", joystick: "Movement joystick", minimap: "Town map, opens the project list", weather: "Change weather", sound: "Sound", camera: "Change camera", help: "Controls" },
+  a11y: { theme: "Play the theme (opens a new tab)", themeOff: "Bring back the town’s own tune", canvas: "3D winter village you can fly around", joystick: "Movement joystick", minimap: "Town map, opens the project list", weather: "Change weather", sound: "Sound", camera: "Change camera", help: "Controls" },
 };

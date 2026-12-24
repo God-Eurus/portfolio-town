@@ -15,6 +15,9 @@ export const ABOUT = {
   ],
 };
 
+// The music button opens this in a new tab. Any Spotify, Apple Music or YouTube link works; "" hides the button.
+export const THEME_URL = "https://youtu.be/7gswtbX8G7Q?si=HwN-Xl--Nfdh72nF";
+
 export const BUSINESSES = [
   {
     id: "thecraftings",
